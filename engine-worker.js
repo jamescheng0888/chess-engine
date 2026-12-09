@@ -191,7 +191,7 @@ function profileMoveBias(move, profile, fen, phase, rating) {
 }
 
 self.onmessage = event => {
-  const { fen, rating, style, mode, profile, adaptiveProfile, timeMs } = event.data;
+  const { searchId, fen, rating, style, mode, profile, adaptiveProfile, timeMs } = event.data;
   try {
     const game = new Chess(fen);
     const startedAt = Date.now();
@@ -252,13 +252,14 @@ self.onmessage = event => {
     const bestMove = { from: choice.move.from, to: choice.move.to };
     if (choice.move.promotion) bestMove.promotion = choice.move.promotion;
     self.postMessage({
+      searchId,
       move: bestMove,
       depth: completedDepth,
       elapsed: Date.now() - startedAt,
       evaluation: choice.evaluation
     });
   } catch (error) {
-    self.postMessage({ error: error.message || "Engine search failed." });
+    self.postMessage({ searchId, error: error.message || "Engine search failed." });
   }
 };
 

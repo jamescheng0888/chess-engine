@@ -429,21 +429,27 @@ async function startSearch(request) {
 function finishSearch(bestMove) {
   const search = activeSearch;
   if (!search) return;
-  const choice = chooseMove(search, bestMove);
-  const whiteSign = search.fen.split(/\s+/)[1] === "w" ? 1 : -1;
-  const whiteScoreCp = Number.isFinite(search.latestWhiteScoreCp)
-    ? search.latestWhiteScoreCp
-    : Number.isFinite(choice.evaluation) ? choice.evaluation * whiteSign : null;
-  activeSearch = null;
-  self.postMessage({
-    move: choice.move,
-    searchId: search.searchId,
-    depth: Math.max(0, ...Array.from(search.lines.values(), (line) => line.depth)),
-    evaluation: choice.evaluation,
-    whiteScoreCp,
-    whiteMate: search.latestWhiteMate,
-    engineName
-  });
+  try {
+    const choice = chooseMove(search, bestMove);
+    if (!choice.move) throw new Error("Stockfish returned no legal move.");
+    const whiteSign = search.fen.split(/\s+/)[1] === "w" ? 1 : -1;
+    const whiteScoreCp = Number.isFinite(search.latestWhiteScoreCp)
+      ? search.latestWhiteScoreCp
+      : Number.isFinite(choice.evaluation) ? choice.evaluation * whiteSign : null;
+    activeSearch = null;
+    self.postMessage({
+      move: choice.move,
+      searchId: search.searchId,
+      depth: Math.max(0, ...Array.from(search.lines.values(), (line) => line.depth)),
+      evaluation: choice.evaluation,
+      whiteScoreCp,
+      whiteMate: search.latestWhiteMate,
+      engineName
+    });
+  } catch (error) {
+    activeSearch = null;
+    postError(error);
+  }
 
   const next = queuedSearch;
   queuedSearch = null;
