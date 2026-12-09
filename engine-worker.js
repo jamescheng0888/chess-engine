@@ -116,11 +116,11 @@ function positionPhase(fen) {
   return queens === 0 || material <= 8 ? "endgame" : "middlegame";
 }
 
-function moveLossLimit(rating, humanNoiseProgress) {
+function moveLossLimit(rating) {
   if (rating > 1500) {
     return 55 - 43 * Math.min(1, (rating - 1500) / 1500);
   }
-  return 25 + 55 * humanNoiseProgress;
+  return 45 + 10 * clamp((rating - 400) / 1100, 0, 1);
 }
 
 function humanPhaseBias(move, rating, phase, fen) {
@@ -244,7 +244,7 @@ self.onmessage = event => {
     }
     if (!best || !best.length) best = rootMoves.map(move => ({ move, score: 0 }));
     const bestEngineScore = Math.max(...best.map(item => item.evaluation ?? item.score));
-    const maximumLoss = moveLossLimit(rating, humanNoiseProgress);
+    const maximumLoss = moveLossLimit(rating);
     const nearTop = best.filter(
       item => bestEngineScore - (item.evaluation ?? item.score) <= maximumLoss
     );

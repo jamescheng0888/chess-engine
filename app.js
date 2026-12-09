@@ -17,9 +17,10 @@
     playerColor: "w", selected: null, legalTargets: [], lastMove: null, worker: null,
     workerReady: false, thinking: false, premoves: [], clock: null, increment: 0, clockStarted: false,
     gameMode: "standard", rating: 1200, style: "universal", profileReady: false,
-    profile: null, profileRequestId: 0, profileRatingManual: false,
+    profile: null, profileRequestId: 0, profileAbortController: null, profileRatingManual: false,
     playerCaptures: 0, playerChecks: 0, playerMoveCount: 0,
     adaptiveStats: null, adaptiveEstimatedRating: 1200, adaptiveExpectedScore: null,
+    adaptiveAverageLoss: null,
     lastClockTick: Date.now(), gameOver: false, stockfishWorker: null, stockfishReady: false,
     stockfishLoading: false, stockfishFailed: false, stockfishName: "Stockfish development build",
     pendingStockfishSearch: null, activeSearchRequest: null, activeSearchEngine: null,
@@ -42,6 +43,10 @@
 
   function isPlayersTurn() {
     return game.turn() === state.playerColor && !state.thinking && !state.gameOver;
+  }
+
+  function canQueuePremove() {
+    return $("premoves").checked && !state.gameOver && game.turn() !== state.playerColor;
   }
 
   function squareColor(square) {
@@ -111,6 +116,7 @@
     }
     updateSummary();
     updateEval();
+    renderPremoveStatus();
   }
 
   function selectSquare(square) {
@@ -120,23 +126,40 @@
       state.legalTargets = [];
     } else {
       state.selected = square;
-      state.legalTargets = game.moves({ square, verbose: true });
+      if (canQueuePremove()) {
+        const fen = game.fen().split(/\s+/);
+        fen[1] = state.playerColor;
+        const premovePosition = new Chess(fen.join(" "));
+        state.legalTargets = premovePosition.moves({ square, verbose: true });
+      } else {
+        state.legalTargets = game.moves({ square, verbose: true });
+      }
     }
     renderBoard();
   }
 
   function onSquareTap(square) {
-    if (state.thinking && !$("premoves").checked) return;
-    if (!isPlayersTurn()) {
-      if ($("premoves").checked && state.selected && state.selected !== square) {
-        queuePremove(state.selected, square);
+    if (canQueuePremove()) {
+      const piece = game.get(square);
+      if (piece && piece.color === state.playerColor) {
+        if (state.selected === square) {
+          state.selected = null;
+          state.legalTargets = [];
+          renderBoard();
+        } else {
+          selectSquare(square);
+        }
         return;
       }
-      if ($("premoves").checked && game.get(square) && game.get(square).color === state.playerColor) {
-        selectSquare(square);
+      if (state.selected) {
+        queuePremove(state.selected, square);
+      } else {
+        state.selected = null;
+        state.legalTargets = [];
       }
       return;
     }
+    if (!isPlayersTurn()) return;
     if (!state.selected) {
       selectSquare(square);
       return;
@@ -157,7 +180,7 @@
   function attemptUserMove(from, to, queueOnIllegal = true) {
     const candidate = game.moves({ square: from, verbose: true }).find(move => move.to === to);
     if (!candidate) {
-      if (queueOnIllegal && $("premoves").checked && game.turn() !== state.playerColor) queuePremove(from, to);
+      if (queueOnIllegal && canQueuePremove()) queuePremove(from, to);
       else {
         state.selected = null;
         state.legalTargets = [];
@@ -179,11 +202,34 @@
   }
 
   function queuePremove(from, to) {
+    if (!canQueuePremove()) return false;
     state.premoves.push({ from, to });
     status(`Premove queued (${state.premoves.length})`);
     state.selected = null;
     state.legalTargets = [];
     renderBoard();
+    return true;
+  }
+
+  function renderPremoveStatus() {
+    const indicator = $("premove-status");
+    indicator.hidden = state.premoves.length === 0;
+    if (state.premoves.length) {
+      const moves = state.premoves.map(move => `${move.from}-${move.to}`).join(" · ");
+      $("premove-message").textContent = `Queued (${state.premoves.length}): ${moves}`;
+    }
+  }
+
+  function playNextPremove() {
+    if (!state.premoves.length) return;
+    const next = state.premoves.shift();
+    renderPremoveStatus();
+    setTimeout(() => {
+      if (!attemptUserMove(next.from, next.to, false)) {
+        status(`Premove ${next.from}-${next.to} was no longer legal`);
+        renderBoard();
+      }
+    }, 0);
   }
 
   function userMoved(move) {
@@ -218,7 +264,7 @@
           makeFallbackMove();
           return;
         }
-        applyBotMove(event.data, "Local search fallback");
+        applyBotMove(event.data);
       };
       state.worker.onerror = () => {
         state.worker.terminate();
@@ -284,7 +330,7 @@
           state.stockfishSearchId = null;
           state.activeSearchEngine = null;
           state.activeSearchRequest = null;
-          applyBotMove(data, data.engineName || state.stockfishName);
+          applyBotMove(data);
         }
       };
       state.stockfishWorker.onerror = event => {
@@ -305,7 +351,7 @@
       state.stockfishWorker.terminate();
       state.stockfishWorker = null;
     }
-    engineStatus("Stockfish unavailable · local fallback");
+    engineStatus("Engine unavailable · local fallback");
     $("engine-status").title = message;
     const request = state.pendingStockfishSearch || state.activeSearchRequest;
     const shouldFallback = state.thinking &&
@@ -319,14 +365,14 @@
       state.activeSearchRequest = fallbackRequest;
       state.clockStarted = Boolean(state.clock);
       state.lastClockTick = Date.now();
-      status(`Stockfish unavailable · using local engine`, true);
+      status("Bot thinking · local engine", true);
       startLocalSearch(fallbackRequest);
       return;
     }
-    if (!state.thinking) status(`Stockfish unavailable · ${message}`);
+    if (!state.thinking) status("Engine unavailable · local fallback active");
   }
 
-  function applyBotMove(data, engineLabel) {
+  function applyBotMove(data) {
     if (state.gameMode === "adaptive") observeAdaptiveStrength(data.evaluation);
     setEngineEvaluation(data);
     state.thinking = false;
@@ -344,15 +390,12 @@
       renderAll();
       return;
     }
-    status(`Ready · ${engineLabel} · depth ${data.depth || 1}`);
+    status("Your turn");
     renderAll();
     if (state.gameMode === "adaptive") updateAdaptiveInsight();
     if (finishIfOver()) return;
     state.lastClockTick = Date.now();
-    if (state.premoves.length) {
-      const next = state.premoves.shift();
-      setTimeout(() => attemptUserMove(next.from, next.to, false), 0);
-    }
+    playNextPremove();
   }
 
   function searchTimeMs(rating) {
@@ -391,7 +434,7 @@
     state.stockfishSearchId = search.searchId;
     state.clockStarted = Boolean(state.clock);
     state.lastClockTick = Date.now();
-    status(`Thinking · ${state.stockfishName}`, true);
+    status("Bot thinking…", true);
     try {
       state.stockfishWorker.postMessage({ ...search, type: "search" });
     } catch (error) {
@@ -404,14 +447,12 @@
   }
 
   function adaptiveAdvantage() {
-    const openingRamp = 100 + Math.round(200 * adaptiveProgress());
-    const sustainedPressure = Math.min(3200, Math.max(0, state.playerMoveCount - 12) * 75);
-    return openingRamp + sustainedPressure;
+    return 100 + Math.round(200 * Math.min(1, state.playerMoveCount / 16));
   }
 
   function adaptiveSearchRating() {
-    const userRating = Math.max(400, Math.min(3300, state.adaptiveEstimatedRating));
-    return Math.min(3600, userRating + adaptiveAdvantage());
+    const userRating = Math.max(400, Math.min(3600, state.adaptiveEstimatedRating));
+    return Math.max(600, Math.min(3600, userRating + adaptiveAdvantage()));
   }
 
   function observeAdaptiveStrength(evaluation) {
@@ -421,13 +462,18 @@
 
     if (state.adaptiveExpectedScore !== null && state.playerMoveCount > 0) {
       const swing = score - state.adaptiveExpectedScore;
-      if (swing <= -75) {
-        const increase = Math.min(180, Math.round((-swing - 75) * 0.6));
-        state.adaptiveEstimatedRating = Math.min(3300, state.adaptiveEstimatedRating + increase);
-      } else if (swing >= 125) {
-        const decrease = Math.min(120, Math.round((swing - 125) * 0.4));
-        state.adaptiveEstimatedRating = Math.max(400, state.adaptiveEstimatedRating - decrease);
-      }
+      const observedLoss = Math.max(0, Math.min(150, swing));
+      state.adaptiveAverageLoss = state.adaptiveAverageLoss === null
+        ? observedLoss
+        : state.adaptiveAverageLoss * 0.7 + observedLoss * 0.3;
+      const performanceEstimate = Math.max(400, Math.min(3600, 3600 - state.adaptiveAverageLoss * (3200 / 150)));
+      const confidence = Math.min(0.5, 0.35 + state.playerMoveCount * 0.01);
+      const adjustment = Math.max(-200, Math.min(200,
+        (performanceEstimate - state.adaptiveEstimatedRating) * confidence
+      ));
+      state.adaptiveEstimatedRating = Math.max(400, Math.min(3600,
+        state.adaptiveEstimatedRating + adjustment
+      ));
     }
 
     state.adaptiveExpectedScore = score;
@@ -461,7 +507,7 @@
       state.activeSearchEngine = "waiting";
       state.clockStarted = false;
       engineStatus("Stockfish loading · bot clock paused");
-      status("Loading Stockfish before the game starts…", true);
+      status("Preparing the engine before the game starts…", true);
     } else {
       startLocalSearch(request);
     }
@@ -488,10 +534,7 @@
     renderAll();
     if (finishIfOver()) return;
     state.lastClockTick = Date.now();
-    if (state.premoves.length) {
-      const next = state.premoves.shift();
-      setTimeout(() => attemptUserMove(next.from, next.to, false), 0);
-    }
+    playNextPremove();
   }
 
   function renderAll() {
@@ -706,16 +749,17 @@
       $("profile-rating-note").textContent = `Manual strength selected · game clock: ${category}.`;
       return;
     }
-    const rating = apiRating || Number(state.profile.overallRating);
-    if (rating > 0) {
-      const playerRating = Math.max(400, Math.min(3600, Math.round(rating / 100) * 100));
+    const sourceRating = apiRating || Number(state.profile.overallRating);
+    if (sourceRating > 0) {
+      const reportedRating = Math.max(400, Math.min(3600, Math.round(sourceRating / 100) * 100));
+      const playerRating = calibratedAppRating(sourceRating);
       const botRating = Math.min(3600, playerRating + 100);
       $("profile-rating").value = String(botRating);
       const source = apiRating
         ? `${ratingCategory} platform rating${ratingCategory === category ? "" : ` (closest available to ${category})`}`
         : "average rating in the analyzed games";
       $("profile-rating-note").textContent =
-        `Player ${source}: ${playerRating} · bot target ${botRating} (+${botRating - playerRating}). Edit the bot strength if desired.`;
+        `Player ${source}: ${reportedRating} → app scale ${playerRating} · bot target ${botRating} (+${botRating - playerRating}). Edit the bot strength if desired.`;
       return;
     }
     $("profile-rating-note").textContent = `No rating was found for this profile; set a strength manually · game clock: ${category}.`;
@@ -749,11 +793,16 @@
     state.playerChecks = 0;
     state.playerMoveCount = 0;
     state.adaptiveStats = mode === "adaptive" ? emptyAdaptiveStats() : null;
-    state.rating = mode === "adaptive" ? Number($("adaptive-rating").value) : mode === "profile" ? Number($("profile-rating").value) : Number($("rating").value);
-    const maximumRating = mode === "adaptive" ? 3300 : 3600;
+    state.adaptiveAverageLoss = null;
+    state.rating = mode === "adaptive"
+      ? Number($("adaptive-rating").value)
+      : mode === "profile"
+        ? Number($("profile-rating").value)
+        : updateStandardRating($("rating").value);
+    const maximumRating = 3600;
     state.rating = Math.max(400, Math.min(maximumRating, Math.round(state.rating / 100) * 100));
     state.adaptiveEstimatedRating = state.rating;
-    state.adaptiveExpectedScore = mode === "adaptive" ? 0 : null;
+    state.adaptiveExpectedScore = null;
     state.style = mode === "adaptive" ? $("adaptive-style").value : mode === "profile" ? $("profile-style").value : $("style").value;
     const colorChoice = $("color").value;
     state.playerColor = colorChoice === "random" ? (Math.random() < 0.5 ? "w" : "b") : colorChoice === "white" ? "w" : "b";
@@ -766,7 +815,7 @@
     $("opponent-name").textContent = mode === "profile" && state.profile ? `${state.profile.name} model` : mode === "adaptive" ? "Adaptive opponent" : "Quiet Square";
     const styleText = state.style.charAt(0).toUpperCase() + state.style.slice(1);
     $("opponent-detail").textContent = mode === "adaptive"
-      ? `You ~${state.adaptiveEstimatedRating} · Bot ${adaptiveSearchRating()} · ${styleText}`
+      ? `Adaptive · ${styleText}`
       : `Rated ${state.rating} · ${styleText}`;
     status("Ready to play");
     renderAll();
@@ -807,6 +856,26 @@
     const rating = Math.max(400, Math.min(3600, Math.round(Number(value) / 100) * 100));
     $(outputId).value = String(rating);
     $(outputId).textContent = String(rating);
+    if (opponentDetails) {
+      $("opponent-detail").textContent = `Rated ${rating} · ${state.style}`;
+    }
+    return rating;
+  }
+
+  function calibratedAppRating(value) {
+    const referenceRating = Math.max(400, Math.min(3600, Number(value) || 400));
+    const appRating = referenceRating <= 2300
+      ? 400 + ((referenceRating - 400) / 1900) * 1650
+      : referenceRating <= 3000
+        ? 2050 + ((referenceRating - 2300) / 700) * 950
+        : referenceRating;
+    return Math.max(400, Math.min(3600, Math.round(appRating / 100) * 100));
+  }
+
+  function updateStandardRating(value, opponentDetails = false) {
+    const rating = calibratedAppRating(value);
+    $("rating-value").value = String(rating);
+    $("rating-value").textContent = String(rating);
     if (opponentDetails) {
       $("opponent-detail").textContent = `Rated ${rating} · ${state.style}`;
     }
@@ -863,16 +932,16 @@
       return;
     }
     const styleText = state.style.charAt(0).toUpperCase() + state.style.slice(1);
-    $("opponent-detail").textContent = `You ~${state.adaptiveEstimatedRating} · Bot ${adaptiveSearchRating()} · ${styleText}`;
+    $("opponent-detail").textContent = `Adaptive · ${styleText}`;
     if (!state.playerMoveCount) {
-      $("adaptive-read").textContent = `Estimated level ${state.adaptiveEstimatedRating} · Stockfish starts at ${adaptiveSearchRating()} (+${adaptiveSearchRating() - state.adaptiveEstimatedRating})`;
+      $("adaptive-read").textContent = "Observing your moves · the bot's advantage will grow as the game progresses";
       return;
     }
     const tacticalRate = state.playerChecks / Math.max(1, state.playerMoveCount);
     const captureRate = state.playerCaptures / Math.max(1, state.playerMoveCount);
     const centralRate = state.adaptiveStats.overall.centralMoves / Math.max(1, state.playerMoveCount);
     const observed = tacticalRate > .14 ? "tactical" : captureRate > .16 ? "trade-focused" : centralRate > .25 ? "positional" : "steady";
-    $("adaptive-read").textContent = `Mirroring your ${observed} tendencies · estimated level ${state.adaptiveEstimatedRating} · Stockfish ${adaptiveSearchRating()} (+${adaptiveSearchRating() - state.adaptiveEstimatedRating})`;
+    $("adaptive-read").textContent = `Adapting to your ${observed} play · the bot's advantage grows throughout the game`;
   }
 
   function pgnTag(pgn, tag) {
@@ -1129,9 +1198,9 @@
     return ratings;
   }
 
-  async function fetchOptionalRatings(url) {
+  async function fetchOptionalRatings(url, signal) {
     try {
-      const response = await fetch(url);
+      const response = await fetch(url, { signal });
       if (!response.ok) return { data: null, warning: `Platform rating lookup returned ${response.status}; using PGN/manual rating if available.` };
       return { data: await response.json(), warning: "" };
     } catch (error) {
@@ -1139,14 +1208,17 @@
     }
   }
 
-  async function fetchProfileGames(platform, username) {
+  async function fetchProfileGames(platform, username, signal) {
     if (platform === "fide") throw new Error("FIDE does not provide a supported public game-history API here. Import a PGN containing the player's name.");
     if (!username) throw new Error("Enter a username first.");
     const safeName = encodeURIComponent(username);
+    const yieldToBrowser = () => new Promise(resolve => setTimeout(resolve, 0));
     if (platform === "lichess") {
       const [gamesResponse, ratingResult] = await Promise.all([
-        fetch(`https://lichess.org/api/games/user/${safeName}?clocks=false&opening=false`, { headers: { Accept: "application/x-chess-pgn" } }),
-        fetchOptionalRatings(`https://lichess.org/api/user/${safeName}`)
+        fetch(`https://lichess.org/api/games/user/${safeName}?clocks=false&opening=false`, {
+          headers: { Accept: "application/x-chess-pgn" }, signal
+        }),
+        fetchOptionalRatings(`https://lichess.org/api/user/${safeName}`, signal)
       ]);
       if (!gamesResponse.ok) throw new Error(`Lichess returned ${gamesResponse.status}. Check the username and try again.`);
       let profile;
@@ -1156,7 +1228,7 @@
         let buffer = "";
         let batch = [];
         profile = null;
-        const analyzeBatch = () => {
+        const analyzeBatch = async () => {
           if (!batch.length) return;
           const batchProfile = parsePgnProfile(batch.join("\n\n"), username, {
             source: "Lichess", allowEmpty: true
@@ -1164,29 +1236,32 @@
           profile = mergeProfileSummaries(profile, batchProfile);
           batch = [];
           if (profile) $("profile-message").textContent = `Analyzed ${profile.games} Lichess games for ${username}…`;
+          await yieldToBrowser();
         };
-        const addGame = gamePgn => {
+        const addGame = async gamePgn => {
+          if (signal && signal.aborted) throw new Error("Profile analysis cancelled.");
           if (!gamePgn.trim()) return;
           batch.push(gamePgn);
-          if (batch.length >= 100) analyzeBatch();
+          if (batch.length >= 100) await analyzeBatch();
         };
         while (true) {
           const chunk = await reader.read();
           buffer += decoder.decode(chunk.value || new Uint8Array(), { stream: !chunk.done });
           let boundary;
           while ((boundary = /\r?\n(?=\[Event\s)/m.exec(buffer))) {
-            addGame(buffer.slice(0, boundary.index));
+            await addGame(buffer.slice(0, boundary.index));
             buffer = buffer.slice(boundary.index + boundary[0].length);
           }
           if (chunk.done) break;
         }
-        addGame(buffer);
-        analyzeBatch();
+        await addGame(buffer);
+        await analyzeBatch();
       } else {
         profile = parsePgnProfile(await gamesResponse.text(), username, {
           source: "Lichess", allowEmpty: true
         });
       }
+      if (signal && signal.aborted) throw new Error("Profile analysis cancelled.");
       if (!profile) throw new Error(`No readable Lichess games matching "${username}" were found.`);
       profile.source = "Lichess";
       profile.ratingBySpeed = lichessRatings(ratingResult.data);
@@ -1196,29 +1271,63 @@
     }
 
     const [archivesResponse, ratingResult] = await Promise.all([
-      fetch(`https://api.chess.com/pub/player/${safeName}/games/archives`),
-      fetchOptionalRatings(`https://api.chess.com/pub/player/${safeName}/stats`)
+      fetch(`https://api.chess.com/pub/player/${safeName}/games/archives`, { signal }),
+      fetchOptionalRatings(`https://api.chess.com/pub/player/${safeName}/stats`, signal)
     ]);
     if (!archivesResponse.ok) throw new Error(`Chess.com returned ${archivesResponse.status}. Check the username and try again.`);
     const archives = await archivesResponse.json();
     const archiveUrls = archives.archives || [];
     if (!archiveUrls.length) throw new Error("No public game archives were found for that username.");
     let profile = null;
-    for (let archiveIndex = 0; archiveIndex < archiveUrls.length; archiveIndex++) {
-      const archiveUrl = archiveUrls[archiveIndex];
-      const archiveResponse = await fetch(archiveUrl);
+    let completedArchives = 0;
+    let nextArchiveIndex = 0;
+    let failure = null;
+    const archiveController = new AbortController();
+    const abortArchives = () => archiveController.abort();
+    if (signal) {
+      if (signal.aborted) abortArchives();
+      else signal.addEventListener("abort", abortArchives, { once: true });
+    }
+    const concurrency = Math.min(6, archiveUrls.length);
+    $("profile-message").textContent = `Fetching ${archiveUrls.length} Chess.com monthly archives in parallel…`;
+    const loadArchive = async (archiveIndex) => {
+      const archiveResponse = await fetch(archiveUrls[archiveIndex], { signal: archiveController.signal });
       if (!archiveResponse.ok) throw new Error(`Could not load a Chess.com game archive (${archiveResponse.status}).`);
       const data = await archiveResponse.json();
       const archiveGames = data.games || [];
       for (let offset = 0; offset < archiveGames.length; offset += 100) {
+        if (archiveController.signal.aborted) throw new Error("Profile analysis cancelled.");
         const pgn = archiveGames.slice(offset, offset + 100).map(entry => entry.pgn || "").filter(Boolean).join("\n\n");
         if (!pgn) continue;
         const batchProfile = parsePgnProfile(pgn, username, { source: "Chess.com", allowEmpty: true });
         profile = mergeProfileSummaries(profile, batchProfile);
         if (profile) $("profile-message").textContent =
-          `Analyzed ${profile.games} Chess.com games · archive ${archiveIndex + 1} of ${archiveUrls.length}…`;
+          `Analyzed ${profile.games} Chess.com games · ${completedArchives} of ${archiveUrls.length} archives complete…`;
+        await yieldToBrowser();
       }
+      if (archiveController.signal.aborted) throw new Error("Profile analysis cancelled.");
+      completedArchives++;
+      if (profile) $("profile-message").textContent =
+        `Analyzed ${profile.games} Chess.com games · ${completedArchives} of ${archiveUrls.length} archives complete…`;
+    };
+    const archiveWorker = async () => {
+      while (!failure) {
+        const archiveIndex = nextArchiveIndex++;
+        if (archiveIndex >= archiveUrls.length) return;
+        try {
+          await loadArchive(archiveIndex);
+        } catch (error) {
+          failure = failure || error;
+          archiveController.abort();
+        }
+      }
+    };
+    try {
+      await Promise.all(Array.from({ length: concurrency }, archiveWorker));
+    } finally {
+      if (signal) signal.removeEventListener("abort", abortArchives);
     }
+    if (failure) throw failure;
     if (!profile) throw new Error(`No readable Chess.com games matching "${username}" were found.`);
     profile.ratingBySpeed = chessComRatings(ratingResult.data);
     profile.ratingWarning = ratingResult.warning;
@@ -1255,26 +1364,36 @@
   }
 
   async function analyzeProfile() {
+    if (state.profileAbortController) state.profileAbortController.abort();
     const requestId = ++state.profileRequestId;
+    const controller = new AbortController();
+    state.profileAbortController = controller;
     const platform = $("platform").value;
     const username = $("player-name").value.trim();
     $("analyze-player").disabled = true;
     const sourceLabel = platform === "chesscom" ? "Chess.com" : platform === "lichess" ? "Lichess" : "FIDE PGN";
     $("profile-message").textContent = `Loading ${sourceLabel} games and rating data…`;
     try {
-      const profile = await fetchProfileGames(platform, username);
+      const profile = await fetchProfileGames(platform, username, controller.signal);
       if (requestId !== state.profileRequestId) return;
       showProfile(profile);
     } catch (error) {
       if (requestId !== state.profileRequestId) return;
       $("profile-message").textContent = error.message || "Could not analyze games.";
     } finally {
-      if (requestId === state.profileRequestId) $("analyze-player").disabled = false;
+      if (requestId === state.profileRequestId) {
+        state.profileAbortController = null;
+        $("analyze-player").disabled = false;
+      }
     }
   }
 
   function readPgnFile(file) {
     if (!file) return;
+    if (state.profileAbortController) {
+      state.profileAbortController.abort();
+      state.profileAbortController = null;
+    }
     const requestId = ++state.profileRequestId;
     const name = $("player-name").value.trim();
     $("analyze-player").disabled = true;
@@ -1301,6 +1420,10 @@
 
   function invalidateProfile() {
     state.profileRequestId++;
+    if (state.profileAbortController) {
+      state.profileAbortController.abort();
+      state.profileAbortController = null;
+    }
     state.profile = null;
     state.profileReady = false;
     $("analyze-player").disabled = false;
@@ -1319,8 +1442,7 @@
     document.querySelectorAll(".subtab").forEach(tab => tab.addEventListener("click", () => setSubPanel(tab.dataset.subpanel)));
     document.querySelectorAll(".palette").forEach(button => button.addEventListener("click", () => applyPalette(button.dataset.palette)));
     $("rating").addEventListener("input", event => {
-      updateRating(event.target.value, "rating-value", true);
-      state.rating = Number(event.target.value);
+      state.rating = updateStandardRating(event.target.value, true);
     });
     $("adaptive-rating").addEventListener("input", event => updateRating(event.target.value, "adaptive-rating-value"));
     $("time-control").addEventListener("change", () => syncTimeControls("main"));
@@ -1334,6 +1456,18 @@
       $("profile-rating-note").textContent = `Manual strength selected · game clock: ${currentRatingCategory()}.`;
     });
     $("show-eval").addEventListener("change", event => { $("eval-wrap").hidden = !event.target.checked; });
+    $("premoves").addEventListener("change", () => {
+      if (!canQueuePremove()) {
+        state.selected = null;
+        state.legalTargets = [];
+      }
+      renderBoard();
+    });
+    $("clear-premoves").addEventListener("click", () => {
+      state.premoves = [];
+      renderBoard();
+      status("Premoves cleared");
+    });
     $("style").addEventListener("change", event => {
       state.style = event.target.value;
       $("opponent-detail").textContent = `Rated ${state.rating} · ${event.target.options[event.target.selectedIndex].text.split(" —")[0]}`;
@@ -1358,7 +1492,7 @@
       startGame("profile");
     });
     $("board").addEventListener("dragover", event => event.preventDefault());
-    updateRating($("rating").value, "rating-value");
+    state.rating = updateStandardRating($("rating").value, true);
     updateRating($("adaptive-rating").value, "adaptive-rating-value");
     syncTimeControls("main");
     applyPalette("moss");

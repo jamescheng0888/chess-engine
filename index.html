@@ -40,7 +40,7 @@
             <label class="field-label" for="rating">Bot rating <output id="rating-value">1200</output></label>
             <input id="rating" type="range" min="400" max="3600" step="100" value="1200">
             <div class="range-ends"><span>400</span><span>3600</span></div>
-            <p class="field-help">Approximate setting, not a measured FIDE rating. Through 2900, its reference is roughly +500 Chess.com or +700 Lichess points; above 1500 it avoids obvious searched blunders, though missed tactics remain possible.</p>
+            <p class="field-help">Approximate app scale, not a measured FIDE rating: a 2300 reference maps to 2100 here, while 3000+ remains near engine strength. Bots keep human-like phase styles but favor sharper tactics and plans; missed tactics remain possible.</p>
 
             <label class="field-label" for="style">Playing style</label>
             <select id="style">
@@ -62,7 +62,8 @@
             </div>
             <div class="check-grid">
               <label class="check-row"><input id="show-eval" type="checkbox"> Show engine eval bar</label>
-              <label class="check-row"><input id="premoves" type="checkbox"> Allow multiple premoves</label>
+              <label class="check-row" title="During the bot's turn, tap one of your pieces and then its destination to queue a premove."><input id="premoves" type="checkbox"> Allow multiple premoves</label>
+              <p class="field-help">During the bot's turn, tap your piece, then its destination. Queued moves appear below the board.</p>
             </div>
             <button class="primary-button" id="new-game">New game <span aria-hidden="true">↗</span></button>
             <div class="engine-note"><span>STOCKFISH 20 DEV</span><span id="engine-status" aria-live="polite">Loads on first game</span><span>Up to 2 sec / move</span></div>
@@ -84,6 +85,7 @@
               </div>
             </div>
             <div class="board-footer"><span id="turn-label">White to move</span><span>Drag or tap a piece to move</span></div>
+            <div class="premove-status" id="premove-status" hidden aria-live="polite"><span id="premove-message"></span><button id="clear-premoves" type="button">Clear</button></div>
             <div class="game-subtabs" role="tablist" aria-label="Game panels">
               <button class="subtab active" id="sub-board" data-subpanel="board-content" role="tab" aria-selected="true">Board</button>
               <button class="subtab" id="sub-moves" data-subpanel="moves-content" role="tab" aria-selected="false">Moves <span class="subtab-count" id="move-count">0</span></button>
@@ -103,15 +105,15 @@
 
       <section class="mode-panel" id="panel-adaptive" role="tabpanel" aria-labelledby="tab-adaptive" hidden>
         <div class="adaptive-card">
-          <div class="adaptive-copy"><div class="eyebrow">Stockfish 20 dev-cycle · adaptive pressure</div><h2>Engine-led play, <em>tuned to you.</em></h2><p>Enter an estimated rating. Stockfish adjusts that estimate from the changing position evaluations, observes your checks, trades, central play, and game phase, and keeps your selected style active. It starts 100 points higher, builds a larger rating edge as the game progresses, and can raise its estimate quickly when you play strongly. It aims to win, but standard chess cannot guarantee a win against every opponent; observations stay in this game.</p></div>
+          <div class="adaptive-copy"><div class="eyebrow">Stockfish 20 dev-cycle · adaptive pressure</div><h2>Engine-led play, <em>tuned to you.</em></h2><p>Choose an optional starting estimate; Stockfish recalibrates it from your moves and the resulting position evaluations. It also observes your checks, trades, central play, and game phase while keeping your selected style active. Its search strength adapts across 600–3600, from beginner-level play to maximum Stockfish, while its game header shows only the selected style—not player or bot ratings. The bot gradually increases its advantage as the game progresses. It aims to win, but standard chess cannot guarantee a win against every opponent; adaptation is limited to this game.</p></div>
           <div class="adaptive-settings">
             <label class="field-label" for="adaptive-rating">Your estimated rating <output id="adaptive-rating-value">1200</output></label>
-            <input id="adaptive-rating" type="range" min="400" max="3300" step="100" value="1200">
+            <input id="adaptive-rating" type="range" min="400" max="3600" step="100" value="1200">
             <label class="field-label" for="adaptive-style">Playing style</label>
             <select id="adaptive-style"><option value="universal">Universal</option><option value="tactical">Tactical</option><option value="positional">Positional</option><option value="defensive">Defensive</option></select>
             <button class="primary-button" id="adaptive-game">Start adaptive game <span aria-hidden="true">↗</span></button>
           </div>
-          <div class="adaptive-insight"><span class="insight-icon">⌁</span><div><strong id="adaptive-read">Start an adaptive game to let Stockfish observe your play</strong><small>Stockfish learns from each position, increases its advantage over time, and targets a win; choose universal, tactical, positional, or defensive play.</small></div></div>
+          <div class="adaptive-insight"><span class="insight-icon">⌁</span><div><strong id="adaptive-read">Start an adaptive game to let Stockfish observe your play</strong><small>Stockfish adapts its strength and style to your moves; choose universal, tactical, positional, or defensive play.</small></div></div>
         </div>
       </section>
 

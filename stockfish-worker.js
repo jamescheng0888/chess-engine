@@ -138,8 +138,7 @@ function waitUntilReady() {
 
 async function configureSearch(request) {
   const rating = Math.max(400, Math.min(3600, Number(request.rating) || 400));
-  const adaptiveSkillLimited = request.mode === "adaptive" && rating < 1320;
-  const strengthLimited = rating < 3600 && !adaptiveSkillLimited;
+  const strengthLimited = rating < 3600;
   const elo = rating < 2900
     ? 1320 + ((rating - 400) / 2500) * 1660
     : rating < 3000
@@ -232,11 +231,11 @@ function positionPhase(fen) {
   return queens === 0 || material <= 8 ? "endgame" : "middlegame";
 }
 
-function moveLossLimit(rating, humanNoiseProgress) {
+function moveLossLimit(rating) {
   if (rating > 1500) {
     return 55 - 43 * Math.min(1, (rating - 1500) / 1500);
   }
-  return 25 + 55 * humanNoiseProgress;
+  return 45 + 10 * Math.max(0, Math.min(1, (rating - 400) / 1100));
 }
 
 function humanPhaseBias(move, rating, phase, fen) {
@@ -330,7 +329,7 @@ function chooseMove(search, fallbackMove) {
   const temperature = search.mode === "adaptive" || rating >= 3000
     ? 0
     : 28 * Math.pow(humanNoiseProgress, 1.5) * phaseVariance;
-  const styleBias = rating >= 2900 ? 0.15 : rating >= 2200 ? 0.4 : 1;
+  const styleBias = rating >= 3000 ? 0.15 : rating >= 2200 ? 0.75 : 1;
   const scoredCandidates = candidates.map((candidate) => {
     let score = candidate.score;
     const san = candidate.legalMove.san || "";
@@ -351,11 +350,26 @@ function chooseMove(search, fallbackMove) {
     return { ...candidate, adjustedScore: score };
   });
 
+  if (search.mode === "adaptive") {
+    const fallbackCandidate = scoredCandidates.find((candidate) => candidate.move === fallbackMove);
+    if (fallbackCandidate) {
+      const nearFallback = scoredCandidates.filter(
+        (candidate) => Math.abs(fallbackCandidate.score - candidate.score) <= 12
+      );
+      const choice = nearFallback.reduce(
+        (best, candidate) => candidate.adjustedScore > best.adjustedScore ? candidate : best
+      );
+      return { move: choice.legalMove, evaluation: choice.score };
+    }
+    const move = legalByUci.get(fallbackMove);
+    if (move) return { move, evaluation: candidates[0].score };
+  }
+
   const bestEngineScore = Math.max(...scoredCandidates.map((candidate) => candidate.score));
   const winningCandidates = bestEngineScore >= 180
     ? scoredCandidates.filter((candidate) => candidate.score > 50)
     : scoredCandidates;
-  const maximumLoss = moveLossLimit(rating, humanNoiseProgress);
+  const maximumLoss = moveLossLimit(rating);
   const boundedCandidates = winningCandidates.filter(
     (candidate) => bestEngineScore - candidate.score <= maximumLoss
   );
