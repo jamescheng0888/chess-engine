@@ -24,7 +24,7 @@
     adaptiveAverageLoss: null,
     lastClockTick: Date.now(), gameOver: false, stockfishWorker: null, stockfishReady: false,
     stockfishLoading: false, stockfishFailed: false, stockfishName: "Stockfish development build",
-    pendingStockfishSearch: null, activeSearchRequest: null, activeSearchEngine: null,
+    activeSearchRequest: null, activeSearchEngine: null,
     activeSearchId: 0, stockfishSearchId: null, engineEvaluation: null
   };
 
@@ -359,12 +359,6 @@
           state.stockfishReady = true;
           state.stockfishName = data.engineName || state.stockfishName;
           engineStatus(`${state.stockfishName} ready`);
-          const pending = state.pendingStockfishSearch;
-          state.pendingStockfishSearch = null;
-          if (pending && state.thinking && pending.searchId === state.activeSearchId) {
-            sendStockfishSearch(pending);
-            return;
-          }
           const pendingHint = state.pendingHintSearch;
           state.pendingHintSearch = null;
           if (pendingHint && pendingHint.searchId === state.hintSearchId && isPlayersTurn()) {
@@ -423,7 +417,7 @@
     }
     engineStatus("Engine unavailable · local fallback");
     $("engine-status").title = message;
-    const request = state.pendingHintSearch || state.pendingStockfishSearch || state.activeSearchRequest;
+    const request = state.pendingHintSearch || state.activeSearchRequest;
     const hintUnavailable = state.hintSearchId !== null && request && request.searchId === state.hintSearchId;
     state.pendingHintSearch = null;
     if (hintUnavailable) {
@@ -437,9 +431,8 @@
       return;
     }
     const shouldFallback = state.thinking &&
-      (state.activeSearchEngine === "waiting" || state.activeSearchEngine === "stockfish") &&
+      state.activeSearchEngine === "stockfish" &&
       request && request.searchId === state.activeSearchId;
-    state.pendingStockfishSearch = null;
     state.stockfishSearchId = null;
     if (shouldFallback) {
       const fallbackRequest = { ...request, searchId: ++state.activeSearchId };
@@ -620,12 +613,6 @@
     initializeStockfishWorker();
     if (state.stockfishReady) {
       sendStockfishSearch(request);
-    } else if (!state.stockfishFailed) {
-      state.pendingStockfishSearch = request;
-      state.activeSearchEngine = "waiting";
-      state.clockStarted = false;
-      engineStatus("Stockfish loading · bot clock paused");
-      status("Preparing the engine before the game starts…", true);
     } else {
       startLocalSearch(request);
     }
@@ -896,7 +883,6 @@
     state.activeSearchId += 1;
     clearHint();
     state.stockfishSearchId = null;
-    state.pendingStockfishSearch = null;
     state.activeSearchRequest = null;
     state.activeSearchEngine = null;
     game.reset();
@@ -1624,6 +1610,7 @@
     renderAll();
     setInterval(tickClock, 100);
     setInterval(updateAdaptiveInsight, 600);
+    initializeStockfishWorker();
     initializeWorker();
     window.addEventListener("beforeunload", () => { if (state.worker) state.worker.terminate(); });
   }
