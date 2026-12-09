@@ -140,22 +140,22 @@ async function configureSearch(request) {
   const rating = Math.max(400, Math.min(3600, Number(request.rating) || 400));
   const adaptiveSkillLimited = request.mode === "adaptive" && rating < 1320;
   const strengthLimited = rating < 3600 && !adaptiveSkillLimited;
-  const elo = rating < 3000
-    ? rating
-    : 3000 + ((rating - 3000) / 600) * 190;
+  const elo = rating < 2900
+    ? 1320 + ((rating - 400) / 2500) * 1660
+    : rating < 3000
+      ? 3000 + ((rating - 2900) / 100) * 100
+      : 3100 + ((rating - 3000) / 600) * 90;
   const skill = rating < 1320
     ? Math.round(((rating - 400) / 920) * 20)
     : 20;
   const threads = Math.max(1, Math.min(4, Number(navigator.hardwareConcurrency) || 2));
-  const ratingMultiPv = rating === 3600 && request.mode === "profile"
-    ? 3
-    : rating < 900 ? 5 : rating < 1500 ? 4 : rating < 3600 ? 3 : 1;
+  const ratingMultiPv = rating === 3600 ? 1 : rating < 900 ? 4 : rating < 1500 ? 3 : 2;
   const openingKey = String(request.fen || "").split(" ").slice(0, 4).join(" ");
   const profileOpeningMoves = request.profile && request.profile.openingMoves && request.profile.openingMoves[openingKey];
   const maximumLines = Math.max(1, Math.min(5, (request.legalMoves || []).length || 1));
-  const multiPv = rating === 3600 && request.mode !== "profile" ? 1 : Math.min(
+  const multiPv = rating === 3600 ? 1 : Math.min(
     maximumLines,
-    Math.max(ratingMultiPv, request.mode === "adaptive" ? 3 : 1, request.style === "universal" ? 1 : 2, profileOpeningMoves ? 5 : 1)
+    Math.max(ratingMultiPv, request.mode === "adaptive" ? 2 : 1, request.style === "universal" ? 1 : 2, profileOpeningMoves && rating < 3000 ? 3 : 1)
   );
   const options = [
     ["Threads", threads],
@@ -179,18 +179,39 @@ function recordSearchInfo(line) {
   const multipvMatch = line.match(/\bmultipv\s+(\d+)/);
   const scoreMatch = line.match(/\bscore\s+(cp|mate)\s+(-?\d+)/);
   const pvMatch = line.match(/\bpv\s+([a-h][1-8][a-h][1-8][nbrq]?)/i);
-  if (!depthMatch || !scoreMatch || !pvMatch) return;
+  if (!depthMatch || !scoreMatch) return;
 
-  const move = pvMatch[1].toLowerCase();
   const depth = Number(depthMatch[1]);
   const multipv = Number(multipvMatch ? multipvMatch[1] : 1);
   const scoreValue = Number(scoreMatch[2]);
   const score = scoreMatch[1] === "mate"
     ? Math.sign(scoreValue) * (100000 - Math.min(99999, Math.abs(scoreValue)))
     : scoreValue;
-  const previous = activeSearch.lines.get(move);
-  if (!previous || depth >= previous.depth) {
-    activeSearch.lines.set(move, { move, depth, multipv, score });
+  if (pvMatch) {
+    const move = pvMatch[1].toLowerCase();
+    const previous = activeSearch.lines.get(move);
+    if (!previous || depth >= previous.depth) {
+      activeSearch.lines.set(move, { move, depth, multipv, score });
+    }
+  }
+
+  const now = Date.now();
+  if (multipv === 1 && depth >= activeSearch.evaluationDepth &&
+      (depth > activeSearch.evaluationDepth || now - activeSearch.lastEvalPostAt >= 120)) {
+    const whiteSign = activeSearch.fen.split(/\s+/)[1] === "w" ? 1 : -1;
+    const whiteMate = scoreMatch[1] === "mate" ? scoreValue * whiteSign : null;
+    const whiteScoreCp = score * whiteSign;
+    activeSearch.evaluationDepth = depth;
+    activeSearch.latestWhiteScoreCp = whiteScoreCp;
+    activeSearch.latestWhiteMate = whiteMate;
+    activeSearch.lastEvalPostAt = now;
+    self.postMessage({
+      evaluationUpdate: true,
+      searchId: activeSearch.searchId,
+      depth,
+      whiteScoreCp,
+      whiteMate
+    });
   }
 }
 
@@ -209,6 +230,37 @@ function positionPhase(fen) {
     else if (piece === "b" || piece === "B" || piece === "n" || piece === "N") material++;
   }
   return queens === 0 || material <= 8 ? "endgame" : "middlegame";
+}
+
+function moveLossLimit(rating, humanNoiseProgress) {
+  if (rating > 1500) {
+    return 55 - 43 * Math.min(1, (rating - 1500) / 1500);
+  }
+  return 25 + 55 * humanNoiseProgress;
+}
+
+function humanPhaseBias(move, rating, phase, fen) {
+  const progress = Math.max(0, Math.min(1, (2900 - rating) / 2500));
+  if (!progress) return 0;
+  const fullmove = Number(String(fen || "").split(" ")[5]) || 1;
+  let bias = 0;
+  if (phase === "opening") {
+    const homeRank = move.color === "w" ? "1" : "8";
+    const pawnRank = move.color === "w" ? "2" : "7";
+    if (["n", "b"].includes(move.piece) && move.from[1] === homeRank) bias += 10;
+    if (move.piece === "p" && move.from[1] === pawnRank && ["c", "d", "e", "f"].includes(move.to[0])) bias += 7;
+    if (move.flags && /[kq]/.test(move.flags)) bias += 8;
+    if (move.piece === "q" && fullmove <= 8) bias -= 8;
+    if (move.piece === "k" && !(move.flags && /[kq]/.test(move.flags))) bias -= 10;
+  } else if (phase === "middlegame") {
+    if (/[+#]/.test(move.san || "")) bias += 8;
+    if (move.captured) bias += 5;
+  } else {
+    if (move.piece === "k") bias += 8;
+    if (move.piece === "p") bias += 4;
+    if (move.promotion) bias += 12;
+  }
+  return bias * progress;
 }
 
 function profileMoveBias(move, uci, search, phase) {
@@ -247,7 +299,11 @@ function profileMoveBias(move, uci, search, phase) {
         (choice.count / Math.max(1, total)) * openingScale;
     }
   }
-  return (bias * strengthScale + openingBias) * confidence;
+  const preference = (bias * strengthScale + openingBias) * confidence;
+  const maximumBias = rating >= 3000
+    ? 20 * ((3600 - rating) / 600)
+    : 80;
+  return Math.max(0, Math.min(maximumBias, preference));
 }
 
 function chooseMove(search, fallbackMove) {
@@ -264,16 +320,17 @@ function chooseMove(search, fallbackMove) {
   }
 
   const rating = Math.max(400, Math.min(3600, Number(search.rating) || 400));
-  if (rating === 3600 && search.mode !== "profile") {
+  if (rating === 3600) {
     const choice = candidates.reduce((best, candidate) => candidate.score > best.score ? candidate : best);
     return { move: choice.legalMove, evaluation: choice.score };
   }
-  const humanNoiseProgress = Math.max(0, Math.min(1, (3000 - rating) / 2600));
-  const temperature = search.mode === "adaptive"
-    ? 0
-    : rating >= 3000 ? 0 : 4 + 176 * Math.pow(humanNoiseProgress, 1.8);
-  const styleBias = rating >= 2900 ? 0.15 : rating >= 2200 ? 0.4 : 1;
+  const humanNoiseProgress = Math.max(0, Math.min(1, (2900 - rating) / 2500));
   const phase = positionPhase(search.fen);
+  const phaseVariance = phase === "opening" ? 0.75 : phase === "endgame" ? 0.6 : 1;
+  const temperature = search.mode === "adaptive" || rating >= 3000
+    ? 0
+    : 28 * Math.pow(humanNoiseProgress, 1.5) * phaseVariance;
+  const styleBias = rating >= 2900 ? 0.15 : rating >= 2200 ? 0.4 : 1;
   const scoredCandidates = candidates.map((candidate) => {
     let score = candidate.score;
     const san = candidate.legalMove.san || "";
@@ -287,6 +344,9 @@ function chooseMove(search, fallbackMove) {
       const central = new Set(["d4", "e4", "d5", "e5"]);
       if (central.has(candidate.legalMove.to)) score += 10 * styleBias;
     }
+    if (search.mode !== "profile" && search.mode !== "adaptive") {
+      score += humanPhaseBias(candidate.legalMove, rating, phase, search.fen);
+    }
     score += profileMoveBias(candidate.legalMove, candidate.move, search, phase);
     return { ...candidate, adjustedScore: score };
   });
@@ -295,7 +355,13 @@ function chooseMove(search, fallbackMove) {
   const winningCandidates = bestEngineScore >= 180
     ? scoredCandidates.filter((candidate) => candidate.score > 50)
     : scoredCandidates;
-  const selectableCandidates = winningCandidates.length ? winningCandidates : scoredCandidates;
+  const maximumLoss = moveLossLimit(rating, humanNoiseProgress);
+  const boundedCandidates = winningCandidates.filter(
+    (candidate) => bestEngineScore - candidate.score <= maximumLoss
+  );
+  const selectableCandidates = boundedCandidates.length
+    ? boundedCandidates
+    : winningCandidates.length ? winningCandidates : scoredCandidates;
 
   if (temperature <= 0 || selectableCandidates.length === 1) {
     const choice = selectableCandidates.reduce((best, candidate) => candidate.adjustedScore > best.adjustedScore ? candidate : best);
@@ -319,7 +385,14 @@ function chooseMove(search, fallbackMove) {
 }
 
 async function startSearch(request) {
-  activeSearch = { ...request, lines: new Map() };
+  activeSearch = {
+    ...request,
+    lines: new Map(),
+    evaluationDepth: 0,
+    lastEvalPostAt: 0,
+    latestWhiteScoreCp: null,
+    latestWhiteMate: null
+  };
   try {
     await configureSearch(request);
     if (!activeSearch || activeSearch.searchId !== request.searchId) return;
@@ -343,12 +416,18 @@ function finishSearch(bestMove) {
   const search = activeSearch;
   if (!search) return;
   const choice = chooseMove(search, bestMove);
+  const whiteSign = search.fen.split(/\s+/)[1] === "w" ? 1 : -1;
+  const whiteScoreCp = Number.isFinite(search.latestWhiteScoreCp)
+    ? search.latestWhiteScoreCp
+    : Number.isFinite(choice.evaluation) ? choice.evaluation * whiteSign : null;
   activeSearch = null;
   self.postMessage({
     move: choice.move,
     searchId: search.searchId,
     depth: Math.max(0, ...Array.from(search.lines.values(), (line) => line.depth)),
     evaluation: choice.evaluation,
+    whiteScoreCp,
+    whiteMate: search.latestWhiteMate,
     engineName
   });
 

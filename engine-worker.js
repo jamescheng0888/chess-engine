@@ -116,6 +116,37 @@ function positionPhase(fen) {
   return queens === 0 || material <= 8 ? "endgame" : "middlegame";
 }
 
+function moveLossLimit(rating, humanNoiseProgress) {
+  if (rating > 1500) {
+    return 55 - 43 * Math.min(1, (rating - 1500) / 1500);
+  }
+  return 25 + 55 * humanNoiseProgress;
+}
+
+function humanPhaseBias(move, rating, phase, fen) {
+  const progress = clamp((2900 - rating) / 2500, 0, 1);
+  if (!progress) return 0;
+  const fullmove = Number(String(fen || "").split(" ")[5]) || 1;
+  let bias = 0;
+  if (phase === "opening") {
+    const homeRank = move.color === "w" ? "1" : "8";
+    const pawnRank = move.color === "w" ? "2" : "7";
+    if (["n", "b"].includes(move.piece) && move.from[1] === homeRank) bias += 10;
+    if (move.piece === "p" && move.from[1] === pawnRank && ["c", "d", "e", "f"].includes(move.to[0])) bias += 7;
+    if (move.flags && /[kq]/.test(move.flags)) bias += 8;
+    if (move.piece === "q" && fullmove <= 8) bias -= 8;
+    if (move.piece === "k" && !(move.flags && /[kq]/.test(move.flags))) bias -= 10;
+  } else if (phase === "middlegame") {
+    if (/[+#]/.test(move.san || "")) bias += 8;
+    if (move.captured) bias += 5;
+  } else {
+    if (move.piece === "k") bias += 8;
+    if (move.piece === "p") bias += 4;
+    if (move.promotion) bias += 12;
+  }
+  return bias * progress;
+}
+
 function profileMoveBias(move, profile, fen, phase, rating) {
   if (!profile) return 0;
   const phaseProfile = profile.phases && profile.phases[phase];
@@ -152,7 +183,11 @@ function profileMoveBias(move, profile, fen, phase, rating) {
         (choice.count / Math.max(1, total)) * openingScale;
     }
   }
-  return (bias * strengthScale + openingBias) * confidence;
+  const preference = (bias * strengthScale + openingBias) * confidence;
+  const maximumBias = rating >= 3000
+    ? 20 * ((3600 - rating) / 600)
+    : 80;
+  return clamp(preference, 0, maximumBias);
 }
 
 self.onmessage = event => {
@@ -160,11 +195,15 @@ self.onmessage = event => {
   try {
     const game = new Chess(fen);
     const startedAt = Date.now();
-    const ratingBudget = Math.round(12 + Math.pow((rating - 400) / 3200, 1.55) * 1888);
-    const budget = Math.min(1900, Math.max(12, Math.min(ratingBudget, Number(timeMs) || 1900)));
-    const temperature = mode === "adaptive"
-      ? rating < 1320 ? Math.max(1, (1320 - rating) * 0.045) : 0
-      : Math.max(2, 340 * Math.pow((3600 - rating) / 3200, 1.7));
+    const ratingProgress = clamp((rating - 400) / 3200, 0, 1);
+    const ratingBudget = Math.round(80 + Math.pow(ratingProgress, 1.55) * 1870);
+    const budget = Math.min(1950, Math.max(80, Math.min(ratingBudget, Number(timeMs) || 1950)));
+    const humanNoiseProgress = clamp((2900 - rating) / 2500, 0, 1);
+    const phase = positionPhase(fen);
+    const phaseVariance = phase === "opening" ? 0.75 : phase === "endgame" ? 0.6 : 1;
+    const temperature = mode === "adaptive" || rating >= 3600
+      ? 0
+      : 28 * Math.pow(humanNoiseProgress, 1.5) * phaseVariance;
     const moveProfile = mode === "adaptive" ? adaptiveProfile : profile;
     let best = null;
     let completedDepth = 0;
@@ -184,10 +223,12 @@ self.onmessage = event => {
         if (error.message !== "search-time") throw error;
         break;
       }
-      const phase = positionPhase(fen);
       for (const item of scored) {
         item.evaluation = item.score;
         item.score += profileMoveBias(item.move, moveProfile, fen, phase, rating);
+        if (mode !== "profile" && mode !== "adaptive") {
+          item.score += humanPhaseBias(item.move, rating, phase, fen);
+        }
       }
       scored.sort((a, b) => b.score - a.score);
       if (style === "tactical") {
@@ -202,7 +243,12 @@ self.onmessage = event => {
       if (Date.now() - startedAt >= budget || depth >= 9) break;
     }
     if (!best || !best.length) best = rootMoves.map(move => ({ move, score: 0 }));
-    const choice = weightedChoice(best, temperature);
+    const bestEngineScore = Math.max(...best.map(item => item.evaluation ?? item.score));
+    const maximumLoss = moveLossLimit(rating, humanNoiseProgress);
+    const nearTop = best.filter(
+      item => bestEngineScore - (item.evaluation ?? item.score) <= maximumLoss
+    );
+    const choice = weightedChoice(nearTop.length ? nearTop : best, temperature);
     const bestMove = { from: choice.move.from, to: choice.move.to };
     if (choice.move.promotion) bestMove.promotion = choice.move.promotion;
     self.postMessage({

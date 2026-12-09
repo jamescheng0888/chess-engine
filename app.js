@@ -23,7 +23,7 @@
     lastClockTick: Date.now(), gameOver: false, stockfishWorker: null, stockfishReady: false,
     stockfishLoading: false, stockfishFailed: false, stockfishName: "Stockfish development build",
     pendingStockfishSearch: null, activeSearchRequest: null, activeSearchEngine: null,
-    activeSearchId: 0, stockfishSearchId: null
+    activeSearchId: 0, stockfishSearchId: null, engineEvaluation: null
   };
 
   function status(text, thinking = false) {
@@ -270,6 +270,11 @@
           }
           return;
         }
+        if (data.evaluationUpdate) {
+          if (data.searchId !== state.activeSearchId) return;
+          setEngineEvaluation(data);
+          return;
+        }
         if (data.error) {
           handleStockfishFailure(data.message || "Stockfish could not start.");
           return;
@@ -323,6 +328,7 @@
 
   function applyBotMove(data, engineLabel) {
     if (state.gameMode === "adaptive") observeAdaptiveStrength(data.evaluation);
+    setEngineEvaluation(data);
     state.thinking = false;
     state.activeSearchEngine = null;
     state.activeSearchRequest = null;
@@ -350,7 +356,10 @@
   }
 
   function searchTimeMs(rating) {
-    return Math.max(12, Math.min(1950, Math.round(20 + ((rating - 400) / 3200) * 1930)));
+    if (rating <= 1500) {
+      return Math.round(80 + ((rating - 400) / 1100) * 820);
+    }
+    return Math.min(1950, Math.round(900 + ((rating - 1500) / 2100) * 1050));
   }
 
   function startLocalSearch(request) {
@@ -447,7 +456,7 @@
     initializeStockfishWorker();
     if (state.stockfishReady) {
       sendStockfishSearch(request);
-    } else if ((adaptive || state.rating >= 3000) && !state.stockfishFailed) {
+    } else if (!state.stockfishFailed) {
       state.pendingStockfishSearch = request;
       state.activeSearchEngine = "waiting";
       state.clockStarted = false;
@@ -532,10 +541,29 @@
   }
 
   function updateEval() {
-    const score = evalMaterial();
-    const whitePercent = Math.max(5, Math.min(95, 50 + score * 5));
+    const evaluation = state.engineEvaluation;
+    const scoreCp = evaluation ? evaluation.whiteScoreCp : evalMaterial() * 100;
+    const mate = evaluation ? evaluation.whiteMate : null;
+    const whitePercent = mate !== null
+      ? mate > 0 ? 95 : mate < 0 ? 5 : 50
+      : Math.max(5, Math.min(95, 50 + 50 * Math.tanh(scoreCp / 400)));
     $("eval-fill").style.height = `${whitePercent}%`;
-    $("eval-label").textContent = `${score > 0 ? "+" : ""}${score.toFixed(1)}`;
+    $("eval-label").textContent = mate !== null
+      ? mate > 0 ? `+M${mate}` : mate < 0 ? `-M${Math.abs(mate)}` : "M0"
+      : `${scoreCp > 0 ? "+" : ""}${(scoreCp / 100).toFixed(2)}`;
+  }
+
+  function setEngineEvaluation(data) {
+    let whiteScoreCp = Number.isFinite(data.whiteScoreCp) ? data.whiteScoreCp : null;
+    if (whiteScoreCp === null && Number.isFinite(data.evaluation)) {
+      whiteScoreCp = data.evaluation * (game.turn() === "w" ? 1 : -1);
+    }
+    if (whiteScoreCp === null) return;
+    state.engineEvaluation = {
+      whiteScoreCp,
+      whiteMate: Number.isFinite(data.whiteMate) ? data.whiteMate : null
+    };
+    updateEval();
   }
 
   function clockLabel(ms) {
@@ -709,6 +737,7 @@
     state.activeSearchRequest = null;
     state.activeSearchEngine = null;
     game.reset();
+    state.engineEvaluation = null;
     state.gameMode = mode;
     state.thinking = false;
     state.gameOver = false;
