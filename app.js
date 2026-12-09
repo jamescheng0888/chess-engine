@@ -14,7 +14,8 @@
   };
   const game = new Chess();
   const state = {
-    playerColor: "w", selected: null, legalTargets: [], lastMove: null, worker: null,
+    playerColor: "w", boardFlipped: false, selected: null, legalTargets: [], lastMove: null,
+    hintMove: null, hintError: "", hintSearchId: null, pendingHintSearch: null, worker: null,
     workerReady: false, thinking: false, premoves: [], clock: null, increment: 0, clockStarted: false,
     gameMode: "standard", rating: 1200, style: "universal", profileReady: false,
     profile: null, profileRequestId: 0, profileAbortController: null, profileRatingManual: false,
@@ -49,6 +50,47 @@
     return $("premoves").checked && !state.gameOver && game.turn() !== state.playerColor;
   }
 
+  function clearHint() {
+    if (state.hintSearchId !== null && state.stockfishWorker) {
+      state.stockfishWorker.postMessage({ type: "stop", searchId: state.hintSearchId });
+    }
+    if (state.stockfishSearchId === state.hintSearchId) state.stockfishSearchId = null;
+    if (state.activeSearchRequest && state.activeSearchRequest.hint) {
+      state.activeSearchRequest = null;
+      state.activeSearchEngine = null;
+    }
+    state.hintMove = null;
+    state.hintError = "";
+    state.hintSearchId = null;
+    state.pendingHintSearch = null;
+  }
+
+  function updateHintUI() {
+    const button = $("hint-button");
+    const message = $("hint-message");
+    const playersTurn = isPlayersTurn();
+    button.disabled = !playersTurn || state.hintSearchId !== null;
+    button.title = !playersTurn
+      ? "Hints are available only on your turn."
+      : state.hintSearchId !== null
+        ? "Stockfish 20 is calculating the best move."
+        : "Find Stockfish 20's best move for this position.";
+    if (state.hintSearchId !== null) {
+      message.textContent = "Finding Stockfish 20's best move…";
+      message.hidden = false;
+    } else if (state.hintMove) {
+      const notation = state.hintMove.san || `${state.hintMove.from}-${state.hintMove.to}`;
+      message.textContent = `Stockfish 20 recommends ${notation} (${state.hintMove.from} to ${state.hintMove.to}).`;
+      message.hidden = false;
+    } else if (state.hintError) {
+      message.textContent = state.hintError;
+      message.hidden = false;
+    } else {
+      message.textContent = "";
+      message.hidden = true;
+    }
+  }
+
   function squareColor(square) {
     const file = square.charCodeAt(0) - 97;
     const rank = Number(square[1]) - 1;
@@ -57,9 +99,14 @@
 
   function renderBoard() {
     const boardEl = $("board");
-    const files = state.playerColor === "w" ? "abcdefgh" : "hgfedcba";
-    const ranks = state.playerColor === "w" ? "87654321" : "12345678";
+    const orientation = state.boardFlipped
+      ? state.playerColor === "w" ? "b" : "w"
+      : state.playerColor;
+    const files = orientation === "w" ? "abcdefgh" : "hgfedcba";
+    const ranks = orientation === "w" ? "87654321" : "12345678";
     const last = state.lastMove;
+    $("flip-board").setAttribute("aria-pressed", String(state.boardFlipped));
+    updateHintUI();
     boardEl.innerHTML = "";
     for (const rank of ranks) {
       for (const file of files) {
@@ -77,14 +124,16 @@
           if (piece) cell.classList.add("capture");
         }
         if (last && (last.from === square || last.to === square)) cell.classList.add("last-move");
+        if (state.hintMove && state.hintMove.from === square) cell.classList.add("hint-from");
+        if (state.hintMove && state.hintMove.to === square) cell.classList.add("hint-to");
         if (piece && piece.type === "k" && piece.color === game.turn() && game.in_check()) cell.classList.add("check");
-        if ((state.playerColor === "w" && file === "a") || (state.playerColor === "b" && file === "h")) {
+        if ((orientation === "w" && file === "a") || (orientation === "b" && file === "h")) {
           const coordinate = document.createElement("span");
           coordinate.className = "coord";
           coordinate.textContent = rank;
           cell.appendChild(coordinate);
         }
-        if ((state.playerColor === "w" && rank === "1") || (state.playerColor === "b" && rank === "8")) {
+        if ((orientation === "w" && rank === "1") || (orientation === "b" && rank === "8")) {
           const coordinate = document.createElement("span");
           coordinate.className = "coord";
           coordinate.style.left = "auto";
@@ -233,6 +282,7 @@
   }
 
   function userMoved(move) {
+    clearHint();
     state.lastMove = move;
     state.selected = null;
     state.legalTargets = [];
@@ -313,11 +363,18 @@
           state.pendingStockfishSearch = null;
           if (pending && state.thinking && pending.searchId === state.activeSearchId) {
             sendStockfishSearch(pending);
+            return;
+          }
+          const pendingHint = state.pendingHintSearch;
+          state.pendingHintSearch = null;
+          if (pendingHint && pendingHint.searchId === state.hintSearchId && isPlayersTurn()) {
+            sendStockfishSearch(pendingHint);
           }
           return;
         }
         if (data.evaluationUpdate) {
           if (data.searchId !== state.activeSearchId) return;
+          if (!state.thinking && data.searchId !== state.hintSearchId) return;
           setEngineEvaluation(data);
           return;
         }
@@ -327,6 +384,19 @@
         }
         if (data.move) {
           if (data.searchId !== state.activeSearchId) return;
+          if (data.searchId === state.hintSearchId) {
+            state.hintSearchId = null;
+            state.stockfishSearchId = null;
+            state.activeSearchEngine = null;
+            state.activeSearchRequest = null;
+            state.hintMove = data.move;
+            state.hintError = "";
+            setEngineEvaluation(data);
+            renderBoard();
+            status("Hint ready");
+            return;
+          }
+          if (!state.thinking) return;
           state.stockfishSearchId = null;
           state.activeSearchEngine = null;
           state.activeSearchRequest = null;
@@ -353,7 +423,19 @@
     }
     engineStatus("Engine unavailable · local fallback");
     $("engine-status").title = message;
-    const request = state.pendingStockfishSearch || state.activeSearchRequest;
+    const request = state.pendingHintSearch || state.pendingStockfishSearch || state.activeSearchRequest;
+    const hintUnavailable = state.hintSearchId !== null && request && request.searchId === state.hintSearchId;
+    state.pendingHintSearch = null;
+    if (hintUnavailable) {
+      state.hintSearchId = null;
+      state.stockfishSearchId = null;
+      state.activeSearchRequest = null;
+      state.activeSearchEngine = null;
+      state.hintError = "Stockfish 20 could not load, so a hint is unavailable.";
+      renderBoard();
+      status("Hint unavailable");
+      return;
+    }
     const shouldFallback = state.thinking &&
       (state.activeSearchEngine === "waiting" || state.activeSearchEngine === "stockfish") &&
       request && request.searchId === state.activeSearchId;
@@ -434,11 +516,47 @@
     state.stockfishSearchId = search.searchId;
     state.clockStarted = Boolean(state.clock);
     state.lastClockTick = Date.now();
-    status("Bot thinking…", true);
+    status(request.hint ? "Finding best move…" : "Bot thinking…", true);
     try {
       state.stockfishWorker.postMessage({ ...search, type: "search" });
     } catch (error) {
       handleStockfishFailure(error.message || "Stockfish worker could not accept a search.");
+    }
+  }
+
+  function requestHint() {
+    if (!isPlayersTurn() || state.hintSearchId !== null) return;
+    clearHint();
+    const request = {
+      searchId: ++state.activeSearchId,
+      fen: game.fen(),
+      legalMoves: game.moves({ verbose: true }),
+      rating: 3600,
+      style: "universal",
+      mode: "hint",
+      hint: true,
+      timeMs: 1950
+    };
+    state.hintSearchId = request.searchId;
+    state.activeSearchRequest = request;
+    state.activeSearchEngine = "waiting";
+    state.pendingHintSearch = request;
+    renderBoard();
+    if (state.stockfishReady) {
+      state.pendingHintSearch = null;
+      sendStockfishSearch(request);
+      return;
+    }
+    status("Preparing hint…", true);
+    const worker = initializeStockfishWorker();
+    if (state.stockfishFailed || !worker) {
+      state.pendingHintSearch = null;
+      state.hintSearchId = null;
+      state.activeSearchRequest = null;
+      state.activeSearchEngine = null;
+      state.hintError = "Stockfish 20 could not load, so a hint is unavailable.";
+      renderBoard();
+      status("Hint unavailable");
     }
   }
 
@@ -776,6 +894,7 @@
       state.stockfishWorker.postMessage({ type: "stop", searchId: state.stockfishSearchId });
     }
     state.activeSearchId += 1;
+    clearHint();
     state.stockfishSearchId = null;
     state.pendingStockfishSearch = null;
     state.activeSearchRequest = null;
@@ -785,6 +904,7 @@
     state.gameMode = mode;
     state.thinking = false;
     state.gameOver = false;
+    state.boardFlipped = false;
     state.premoves = [];
     state.lastMove = null;
     state.selected = null;
@@ -1467,6 +1587,11 @@
       state.premoves = [];
       renderBoard();
       status("Premoves cleared");
+    });
+    $("hint-button").addEventListener("click", requestHint);
+    $("flip-board").addEventListener("click", () => {
+      state.boardFlipped = !state.boardFlipped;
+      renderBoard();
     });
     $("style").addEventListener("change", event => {
       state.style = event.target.value;

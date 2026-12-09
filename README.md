@@ -2,6 +2,8 @@
 
 A browser chess app with three play modes: adjustable-strength bot, adaptive play, and a player profile built from public games or PGN. Chess.js enforces legal moves. A Stockfish WebAssembly worker handles bot play, with a small local search as a fallback. Enable **Allow multiple premoves**, then during the bot's turn tap one of your pieces and its destination; queued moves are shown below the board and play when your turn arrives.
 
+Use **Flip board** below the board to switch viewing orientation without changing the game position or whose pieces you can move. On your turn, choose **Hint** to get Stockfish 20's best move for the current position; it is highlighted on the board without being played for you.
+
 ## Run locally
 
 From this directory, run the launcher:
