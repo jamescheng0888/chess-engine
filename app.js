@@ -16,7 +16,9 @@
   const state = {
     playerColor: "w", boardFlipped: false, selected: null, legalTargets: [], lastMove: null,
     hintMove: null, hintError: "", hintSearchId: null, pendingHintSearch: null, worker: null,
-    workerReady: false, thinking: false, premoves: [], clock: null, increment: 0, clockStarted: false,
+    workerReady: false, thinking: false, premoves: [], premoveExecuting: false, dragging: null,
+    suppressClick: false, suppressClickTimer: null,
+    clock: null, increment: 0, clockStarted: false,
     gameMode: "standard", rating: 1200, style: "universal", profileReady: false,
     profile: null, profileRequestId: 0, profileAbortController: null, profileRatingManual: false,
     playerCaptures: 0, playerChecks: 0, playerMoveCount: 0,
@@ -47,7 +49,24 @@
   }
 
   function canQueuePremove() {
-    return $("premoves").checked && !state.gameOver && game.turn() !== state.playerColor;
+    return premovesEnabled() && !state.gameOver && game.turn() !== state.playerColor;
+  }
+
+  function optionId(name, mode = state.gameMode) {
+    return mode === "adaptive" ? `adaptive-${name}` : mode === "profile" ? `profile-${name}` : name;
+  }
+
+  function premovesEnabled(mode = state.gameMode) {
+    return $(optionId("premoves", mode)).checked;
+  }
+
+  function evaluationBarEnabled(mode = state.gameMode) {
+    return $(optionId("show-eval", mode)).checked;
+  }
+
+  function chosenColor(mode = state.gameMode) {
+    const choice = $(optionId("color", mode)).value;
+    return choice === "random" ? (Math.random() < 0.5 ? "w" : "b") : choice === "white" ? "w" : "b";
   }
 
   function clearHint() {
@@ -143,29 +162,88 @@
         }
         if (piece) {
           const glyph = document.createElement("span");
-          glyph.className = `piece ${piece.color === "w" ? "white" : "black"}`;
+          glyph.className = `piece type-${piece.type} ${piece.color === "w" ? "white" : "black"}`;
           glyph.textContent = pieceSymbols[piece.color + piece.type];
-          glyph.draggable = piece.color === state.playerColor && (isPlayersTurn() || $("premoves").checked);
-          glyph.addEventListener("dragstart", event => {
-            event.dataTransfer.setData("text/plain", square);
-            event.dataTransfer.effectAllowed = "move";
-            if (isPlayersTurn()) selectSquare(square);
-          });
+          glyph.draggable = false;
           cell.appendChild(glyph);
         }
-        cell.addEventListener("click", () => onSquareTap(square));
-        cell.addEventListener("dragover", event => event.preventDefault());
-        cell.addEventListener("drop", event => {
-          event.preventDefault();
-          const from = event.dataTransfer.getData("text/plain");
-          if (from && from !== square) attemptUserMove(from, square);
-        });
         boardEl.appendChild(cell);
       }
     }
     updateSummary();
     updateEval();
     renderPremoveStatus();
+  }
+
+  function boardSquareAtPoint(x, y) {
+    const target = document.elementFromPoint(x, y);
+    const cell = target && target.closest ? target.closest(".square") : null;
+    return cell && $("board").contains(cell) ? cell.dataset.square : null;
+  }
+
+  function beginBoardPointer(event) {
+    state.suppressClick = false;
+    clearTimeout(state.suppressClickTimer);
+    if (event.button !== 0 || state.dragging) return;
+    const cell = event.target.closest && event.target.closest(".square");
+    if (!cell || !$("board").contains(cell)) return;
+    const from = cell.dataset.square;
+    const piece = game.get(from);
+    if (!piece || piece.color !== state.playerColor || (!isPlayersTurn() && !canQueuePremove())) return;
+    state.dragging = {
+      pointerId: event.pointerId,
+      from,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false
+    };
+  }
+
+  function moveBoardPointer(event) {
+    const drag = state.dragging;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const distance = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
+    if (!drag.moved && distance >= 7) {
+      drag.moved = true;
+      const source = $("board").querySelector(`[data-square="${drag.from}"]`);
+      if (source) source.classList.add("drag-source");
+    }
+    if (drag.moved && event.cancelable) event.preventDefault();
+  }
+
+  function endBoardPointer(event) {
+    const drag = state.dragging;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    state.dragging = null;
+    if (!drag.moved) return;
+    const source = $("board").querySelector(`[data-square="${drag.from}"]`);
+    if (source) source.classList.remove("drag-source");
+    const to = boardSquareAtPoint(event.clientX, event.clientY);
+    if (to && to !== drag.from) attemptUserMove(drag.from, to);
+    state.suppressClick = true;
+    state.suppressClickTimer = setTimeout(() => {
+      state.suppressClick = false;
+      state.suppressClickTimer = null;
+    }, 500);
+  }
+
+  function cancelBoardPointer(event) {
+    if (!state.dragging || state.dragging.pointerId !== event.pointerId) return;
+    const source = $("board").querySelector(`[data-square="${state.dragging.from}"]`);
+    if (source) source.classList.remove("drag-source");
+    state.dragging = null;
+  }
+
+  function handleBoardClick(event) {
+    const cell = event.target.closest && event.target.closest(".square");
+    if (!cell || !$("board").contains(cell)) return;
+    if (state.suppressClick && event.detail > 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      state.suppressClick = false;
+      return;
+    }
+    onSquareTap(cell.dataset.square);
   }
 
   function selectSquare(square) {
@@ -226,7 +304,7 @@
     attemptUserMove(state.selected, square);
   }
 
-  function attemptUserMove(from, to, queueOnIllegal = true) {
+  function attemptUserMove(from, to, queueOnIllegal = true, isPremove = false) {
     const candidate = game.moves({ square: from, verbose: true }).find(move => move.to === to);
     if (!candidate) {
       if (queueOnIllegal && canQueuePremove()) queuePremove(from, to);
@@ -239,14 +317,16 @@
     }
     let promotion = candidate.promotion;
     if (promotion) {
-      const choice = window.prompt("Promote to queen, rook, bishop, or knight? (q/r/b/n)", "q");
-      if (choice === null) return false;
-      promotion = choice.trim().toLowerCase();
-      if (!["q", "r", "b", "n"].includes(promotion)) promotion = "q";
+      if (!isPremove) {
+        const choice = window.prompt("Promote to queen, rook, bishop, or knight? (q/r/b/n)", "q");
+        if (choice === null) return false;
+        promotion = choice.trim().toLowerCase();
+        if (!["q", "r", "b", "n"].includes(promotion)) promotion = "q";
+      }
     }
     const move = game.move({ from, to, ...(promotion ? { promotion } : {}) });
     if (!move) return false;
-    userMoved(move);
+    userMoved(move, isPremove);
     return true;
   }
 
@@ -272,16 +352,24 @@
   function playNextPremove() {
     if (!state.premoves.length) return;
     const next = state.premoves.shift();
+    const searchId = state.activeSearchId;
+    state.premoveExecuting = true;
     renderPremoveStatus();
     setTimeout(() => {
-      if (!attemptUserMove(next.from, next.to, false)) {
+      if (searchId !== state.activeSearchId) {
+        state.premoveExecuting = false;
+        return;
+      }
+      if (!attemptUserMove(next.from, next.to, false, true)) {
+        state.premoveExecuting = false;
+        state.lastClockTick = Date.now();
         status(`Premove ${next.from}-${next.to} was no longer legal`);
         renderBoard();
       }
     }, 0);
   }
 
-  function userMoved(move) {
+  function userMoved(move, isPremove = false) {
     clearHint();
     state.lastMove = move;
     state.selected = null;
@@ -290,7 +378,8 @@
     if (move.captured) state.playerCaptures++;
     if (/[+#]/.test(move.san)) state.playerChecks++;
     if (state.gameMode === "adaptive") recordAdaptiveMove(move);
-    advanceClock(move.color);
+    advanceClock(move.color, isPremove);
+    if (isPremove) state.premoveExecuting = false;
     renderAll();
     if (state.gameOver) return;
     if (state.gameMode === "adaptive") updateAdaptiveInsight();
@@ -438,8 +527,6 @@
       const fallbackRequest = { ...request, searchId: ++state.activeSearchId };
       state.activeSearchEngine = "local";
       state.activeSearchRequest = fallbackRequest;
-      state.clockStarted = Boolean(state.clock);
-      state.lastClockTick = Date.now();
       status("Bot thinking · local engine", true);
       startLocalSearch(fallbackRequest);
       return;
@@ -507,7 +594,6 @@
     state.activeSearchEngine = "stockfish";
     state.activeSearchRequest = search;
     state.stockfishSearchId = search.searchId;
-    state.clockStarted = Boolean(state.clock);
     state.lastClockTick = Date.now();
     status(request.hint ? "Finding best move…" : "Bot thinking…", true);
     try {
@@ -737,14 +823,15 @@
     const botColor = state.playerColor === "w" ? "b" : "w";
     $("player-clock").textContent = clockLabel(userTime);
     $("bot-clock").textContent = clockLabel(state.clock[botColor]);
-    $("player-clock").classList.toggle("active", game.turn() === state.playerColor && !state.gameOver);
-    $("bot-clock").classList.toggle("active", game.turn() === botColor && !state.gameOver);
+    const clockRunning = state.clockStarted && !state.gameOver;
+    $("player-clock").classList.toggle("active", clockRunning && game.turn() === state.playerColor);
+    $("bot-clock").classList.toggle("active", clockRunning && game.turn() === botColor);
   }
 
-  function advanceClock(mover) {
+  function advanceClock(mover, isPremove = false) {
     if (!state.clock) return;
     const now = Date.now();
-    if (state.clockStarted) state.clock[mover] -= Math.max(0, now - state.lastClockTick);
+    if (state.clockStarted && !isPremove) state.clock[mover] -= Math.max(0, now - state.lastClockTick);
     state.clockStarted = true;
     state.lastClockTick = now;
     if (state.clock[mover] <= 0) {
@@ -757,7 +844,7 @@
   }
 
   function tickClock() {
-    if (!state.clock || !state.clockStarted || state.gameOver) return;
+    if (!state.clock || !state.clockStarted || state.premoveExecuting || state.gameOver) return;
     const now = Date.now();
     const active = game.turn();
     state.clock[active] -= now - state.lastClockTick;
@@ -892,6 +979,8 @@
     state.gameOver = false;
     state.boardFlipped = false;
     state.premoves = [];
+    state.premoveExecuting = false;
+    state.dragging = null;
     state.lastMove = null;
     state.selected = null;
     state.legalTargets = [];
@@ -910,14 +999,14 @@
     state.adaptiveEstimatedRating = state.rating;
     state.adaptiveExpectedScore = null;
     state.style = mode === "adaptive" ? $("adaptive-style").value : mode === "profile" ? $("profile-style").value : $("style").value;
-    const colorChoice = $("color").value;
-    state.playerColor = colorChoice === "random" ? (Math.random() < 0.5 ? "w" : "b") : colorChoice === "white" ? "w" : "b";
+    state.playerColor = chosenColor(mode);
     const timing = configuredTime();
     state.clock = timing.seconds === null ? null : { w: timing.seconds * 1000, b: timing.seconds * 1000 };
     state.increment = timing.increment;
-    state.clockStarted = Boolean(state.clock);
+    state.clockStarted = false;
     state.lastClockTick = Date.now();
     initializeStockfishWorker();
+    $("eval-wrap").hidden = !evaluationBarEnabled(mode);
     $("opponent-name").textContent = mode === "profile" && state.profile ? `${state.profile.name} model` : mode === "adaptive" ? "Adaptive opponent" : "Quiet Square";
     const styleText = state.style.charAt(0).toUpperCase() + state.style.slice(1);
     $("opponent-detail").textContent = mode === "adaptive"
@@ -927,7 +1016,6 @@
     renderAll();
     if (mode === "adaptive") updateAdaptiveInsight();
     if (state.playerColor === "b") {
-      state.clockStarted = true;
       scheduleBotMove();
     }
   }
@@ -1561,14 +1649,20 @@
       state.profileRatingManual = true;
       $("profile-rating-note").textContent = `Manual strength selected · game clock: ${currentRatingCategory()}.`;
     });
-    $("show-eval").addEventListener("change", event => { $("eval-wrap").hidden = !event.target.checked; });
-    $("premoves").addEventListener("change", () => {
-      if (!canQueuePremove()) {
-        state.selected = null;
-        state.legalTargets = [];
-      }
-      renderBoard();
-    });
+    for (const mode of ["standard", "adaptive", "profile"]) {
+      $(optionId("premoves", mode)).addEventListener("change", event => {
+        if (mode !== state.gameMode) return;
+        if (!event.target.checked) {
+          state.premoves = [];
+          state.selected = null;
+          state.legalTargets = [];
+        }
+        renderBoard();
+      });
+      $(optionId("show-eval", mode)).addEventListener("change", event => {
+        if (mode === state.gameMode) $("eval-wrap").hidden = !event.target.checked;
+      });
+    }
     $("clear-premoves").addEventListener("click", () => {
       state.premoves = [];
       renderBoard();
@@ -1602,7 +1696,11 @@
       setMainPanel("panel-play");
       startGame("profile");
     });
-    $("board").addEventListener("dragover", event => event.preventDefault());
+    $("board").addEventListener("pointerdown", beginBoardPointer);
+    $("board").addEventListener("click", handleBoardClick);
+    document.addEventListener("pointermove", moveBoardPointer, { passive: false });
+    document.addEventListener("pointerup", endBoardPointer);
+    document.addEventListener("pointercancel", cancelBoardPointer);
     state.rating = updateStandardRating($("rating").value, true);
     updateRating($("adaptive-rating").value, "adaptive-rating-value");
     syncTimeControls("main");

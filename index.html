@@ -41,7 +41,7 @@
             <label class="field-label" for="rating">Bot rating <output id="rating-value">1200</output></label>
             <input id="rating" type="range" min="400" max="3600" step="100" value="1200">
             <div class="range-ends"><span>400</span><span>3600</span></div>
-            <p class="field-help">Approximate app scale, not a measured FIDE rating: a 2300 reference maps to 2100 here, while 3000+ remains near engine strength. Bots keep human-like phase styles but favor sharper tactics and plans; missed tactics remain possible.</p>
+            <p class="field-help">Approximate ELO scale: 400 beginner · 1000 casual · 1500 club · 2000 expert · 2500 master · 3000–3500 near-maximum · 3600 maximum Stockfish.</p>
 
             <label class="field-label" for="style">Playing style</label>
             <select id="style">
@@ -63,8 +63,8 @@
             </div>
             <div class="check-grid">
               <label class="check-row"><input id="show-eval" type="checkbox"> Show engine eval bar</label>
-              <label class="check-row" title="During the bot's turn, tap one of your pieces and then its destination to queue a premove."><input id="premoves" type="checkbox"> Allow multiple premoves</label>
-              <p class="field-help">During the bot's turn, tap your piece, then its destination. Queued moves appear below the board.</p>
+              <label class="check-row" title="During the bot's turn, drag or tap your pieces to queue multiple premoves."><input id="premoves" type="checkbox"> Allow multiple premoves</label>
+              <p class="field-help">During the bot's turn, drag a piece to a square or tap it and its destination. Queued moves appear below the board.</p>
             </div>
             <button class="primary-button" id="new-game">New game <span aria-hidden="true">↗</span></button>
             <div class="engine-note"><span>STOCKFISH 20 DEV</span><span id="engine-status" aria-live="polite">Loading in background</span><span>Up to 2 sec / move</span></div>
@@ -113,6 +113,12 @@
             <input id="adaptive-rating" type="range" min="400" max="3600" step="100" value="1200">
             <label class="field-label" for="adaptive-style">Playing style</label>
             <select id="adaptive-style"><option value="universal">Universal</option><option value="tactical">Tactical</option><option value="positional">Positional</option><option value="defensive">Defensive</option></select>
+            <div class="game-options">
+              <label class="field-label" for="adaptive-color">Your color</label>
+              <select id="adaptive-color"><option value="white">White</option><option value="black">Black</option><option value="random">Random</option></select>
+              <label class="check-row"><input id="adaptive-premoves" type="checkbox"> Allow multiple premoves</label>
+              <label class="check-row"><input id="adaptive-show-eval" type="checkbox"> Show engine eval bar</label>
+            </div>
             <button class="primary-button" id="adaptive-game">Start adaptive game <span aria-hidden="true">↗</span></button>
           </div>
           <div class="adaptive-insight"><span class="insight-icon">⌁</span><div><strong id="adaptive-read">Start an adaptive game to let Stockfish observe your play</strong><small>Stockfish adapts its strength and style to your moves; choose universal, tactical, positional, or defensive play.</small></div></div>
@@ -141,6 +147,12 @@
                 <label class="check-row compact"><input id="profile-custom-increment" type="number" min="0" max="180" value="0"> increment in seconds</label>
                 <span class="field-help">Enter 1 second to 1 day (86,400 seconds).</span>
               </div>
+            </div>
+            <div class="game-options profile-game-options">
+              <label class="field-label" for="profile-color">Your color</label>
+              <select id="profile-color"><option value="white">White</option><option value="black">Black</option><option value="random">Random</option></select>
+              <label class="check-row"><input id="profile-premoves" type="checkbox"> Allow multiple premoves</label>
+              <label class="check-row"><input id="profile-show-eval" type="checkbox"> Show engine eval bar</label>
             </div>
             <div class="profile-actions"><button class="secondary-button" id="analyze-player">Analyze games</button><button class="primary-button" id="play-profile" disabled>Play this model <span aria-hidden="true">↗</span></button></div>
             <p class="field-help" id="profile-message" aria-live="polite">Chess.com and Lichess.org analyze all available public standard-chess games. FIDE does not provide a complete public game-history API; import a PGN containing the player name. Analysis stays in this browser.</p>
