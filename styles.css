@@ -76,6 +76,8 @@ input[type="file"] { padding: 8px; color: var(--muted); }
 .engine-note span:first-child { color: #93aa77; white-space: nowrap; }
 .engine-note #engine-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .engine-note span:last-child { white-space: nowrap; }
+.engine-note button { flex: 0 0 auto; padding: 0; border: 0; background: transparent; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
+.engine-note button[hidden] { display: none; }
 .game-card { min-width: 0; padding: 16px 18px 0; }
 .game-topline { min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .opponent { display: flex; align-items: center; gap: 10px; }

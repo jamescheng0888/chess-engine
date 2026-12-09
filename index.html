@@ -10,9 +10,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=5">
+  <link rel="stylesheet" href="styles.css?v=6">
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
-  <script defer src="app.js?v=5"></script>
+  <script defer src="app.js?v=6"></script>
 </head>
 <body>
   <div class="shell">
@@ -66,8 +66,8 @@
               <label class="check-row" title="During the bot's turn, drag or tap your pieces to queue multiple premoves."><input id="premoves" type="checkbox"> Allow multiple premoves</label>
               <p class="field-help">During the bot's turn, drag a piece to a square or tap it and its destination. Queued moves appear below the board.</p>
             </div>
-            <button class="primary-button" id="new-game">New game <span aria-hidden="true">↗</span></button>
-            <div class="engine-note"><span>STOCKFISH 20 DEV</span><span id="engine-status" aria-live="polite">Loading in background</span><span>Up to 2 sec / move</span></div>
+            <button class="primary-button" id="new-game" disabled>New game <span aria-hidden="true">↗</span></button>
+            <div class="engine-note"><span>STOCKFISH 20 DEV</span><span id="engine-status" aria-live="polite">Loading in background</span><button id="retry-stockfish" type="button" hidden>Retry</button><span>Up to 2 sec / move</span></div>
           </aside>
 
           <section class="game-card" aria-label="Chess game">
@@ -119,7 +119,7 @@
               <label class="check-row"><input id="adaptive-premoves" type="checkbox"> Allow multiple premoves</label>
               <label class="check-row"><input id="adaptive-show-eval" type="checkbox"> Show engine eval bar</label>
             </div>
-            <button class="primary-button" id="adaptive-game">Start adaptive game <span aria-hidden="true">↗</span></button>
+            <button class="primary-button" id="adaptive-game" disabled>Start adaptive game <span aria-hidden="true">↗</span></button>
           </div>
           <div class="adaptive-insight"><span class="insight-icon">⌁</span><div><strong id="adaptive-read">Start an adaptive game to let Stockfish observe your play</strong><small>Stockfish adapts its strength and style to your moves; choose universal, tactical, positional, or defensive play.</small></div></div>
         </div>
@@ -170,7 +170,7 @@
         </div>
       </section>
     </main>
-    <footer><span>QUIET SQUARE</span><span>Chess rules powered by chess.js · Opponent is an experimental local engine</span></footer>
+    <footer><span>QUIET SQUARE</span><span>Chess rules powered by chess.js · Opponent powered by Stockfish WebAssembly</span></footer>
   </div>
 </body>
 </html>

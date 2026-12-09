@@ -15,8 +15,8 @@
   const game = new Chess();
   const state = {
     playerColor: "w", boardFlipped: false, selected: null, legalTargets: [], lastMove: null,
-    hintMove: null, hintError: "", hintSearchId: null, pendingHintSearch: null, worker: null,
-    workerReady: false, thinking: false, premoves: [], premoveExecuting: false, dragging: null,
+    hintMove: null, hintError: "", hintSearchId: null, pendingHintSearch: null,
+    thinking: false, premoves: [], premoveExecuting: false, dragging: null,
     suppressClick: false, suppressClickTimer: null,
     clock: null, increment: 0, clockStarted: false,
     gameMode: "standard", rating: 1200, style: "universal", profileReady: false,
@@ -25,10 +25,12 @@
     adaptiveStats: null, adaptiveEstimatedRating: 1200, adaptiveExpectedScore: null,
     adaptiveAverageLoss: null,
     lastClockTick: Date.now(), gameOver: false, stockfishWorker: null, stockfishReady: false,
-    stockfishLoading: false, stockfishFailed: false, stockfishName: "Stockfish development build",
+    stockfishLoading: false, stockfishFailed: false, stockfishLoadTimer: null,
+    stockfishName: "Stockfish development build",
     searchTimeoutTimer: null,
     activeSearchRequest: null, activeSearchEngine: null,
-    activeSearchId: 0, stockfishSearchId: null, engineEvaluation: null, gameStarted: false
+    activeSearchId: 0, stockfishSearchId: null, engineEvaluation: null,
+    gameStarted: false, enginePaused: false
   };
 
   function status(text, thinking = false) {
@@ -41,16 +43,23 @@
     element.title = text;
   }
 
+  function updateGameStartButtons() {
+    const canStart = state.stockfishReady && !state.stockfishFailed;
+    $("new-game").disabled = !canStart;
+    $("adaptive-game").disabled = !canStart;
+    $("play-profile").disabled = !canStart || !state.profileReady;
+  }
+
   function escapeHtml(text) {
     return String(text).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
   }
 
   function isPlayersTurn() {
-    return game.turn() === state.playerColor && !state.thinking && !state.gameOver;
+    return game.turn() === state.playerColor && !state.thinking && !state.gameOver && !state.enginePaused;
   }
 
   function canQueuePremove() {
-    return premovesEnabled() && !state.gameOver && game.turn() !== state.playerColor;
+    return premovesEnabled() && !state.gameOver && !state.enginePaused && game.turn() !== state.playerColor;
   }
 
   function optionId(name, mode = state.gameMode) {
@@ -245,38 +254,26 @@
     state.searchTimeoutTimer = null;
   }
 
+  function armStockfishLoadWatchdog(worker) {
+    if (state.stockfishLoadTimer !== null) clearTimeout(state.stockfishLoadTimer);
+    state.stockfishLoadTimer = setTimeout(() => {
+      state.stockfishLoadTimer = null;
+      if (state.stockfishWorker === worker && state.stockfishLoading) {
+        handleStockfishFailure("Stockfish did not finish loading in time.");
+      }
+    }, 180000);
+  }
+
   function armSearchWatchdog(request) {
-    if (request.hint) return;
     clearSearchWatchdog();
     const timeoutMs = Math.max(10000, (Number(request.timeMs) || 0) + 8000);
     state.searchTimeoutTimer = setTimeout(() => {
       state.searchTimeoutTimer = null;
       const activeRequest = state.activeSearchRequest;
       if (!activeRequest || activeRequest.searchId !== request.searchId) return;
-      if (request.analysis) {
-        if (state.stockfishWorker) {
-          state.stockfishWorker.postMessage({ type: "stop", searchId: request.searchId });
-        }
-        state.activeSearchId++;
-        state.stockfishSearchId = null;
-        state.activeSearchEngine = null;
-        state.activeSearchRequest = null;
-        engineStatus("Position analysis timed out");
-        return;
-      }
-      if (!state.thinking) return;
-      if (state.activeSearchEngine === "stockfish") {
-        handleStockfishFailure("Stockfish stopped responding; switching to the local engine.");
-        return;
-      }
-      if (state.activeSearchEngine === "local") {
-        if (state.worker) state.worker.terminate();
-        state.worker = null;
-        state.workerReady = false;
-        state.activeSearchEngine = null;
-        state.activeSearchRequest = null;
-        makeFallbackMove("Fallback move · local engine timed out");
-      }
+      if (state.activeSearchEngine !== "stockfish") return;
+      const task = request.hint ? "hint search" : request.analysis ? "position analysis" : "move search";
+      handleStockfishFailure(`Stockfish stopped responding during ${task}.`);
     }, timeoutMs);
   }
 
@@ -435,73 +432,51 @@
     scheduleBotMove();
   }
 
-  function initializeWorker() {
-    if (!window.Worker || state.worker) return state.worker;
-    try {
-      const worker = new Worker("engine-worker.js?v=4");
-      state.worker = worker;
-      worker.onmessage = event => {
-        if (state.worker !== worker) return;
-        if (event.data.ready) {
-          state.workerReady = true;
-          return;
-        }
-        const request = state.activeSearchRequest;
-        if (!state.thinking || !request || event.data.searchId !== state.activeSearchId ||
-            event.data.searchId !== request.searchId) return;
-        if (event.data.error) {
-          state.activeSearchEngine = null;
-          state.activeSearchRequest = null;
-          makeFallbackMove();
-          return;
-        }
-        clearSearchWatchdog();
-        applyBotMove(event.data);
-      };
-      worker.onerror = () => {
-        if (state.worker !== worker) return;
-        worker.terminate();
-        state.worker = null;
-        state.workerReady = false;
-        if (state.thinking) {
-          state.activeSearchEngine = null;
-          state.activeSearchRequest = null;
-          makeFallbackMove();
-        } else {
-          status("Engine unavailable · legal fallback moves will be used");
-        }
-      };
-      return state.worker;
-    } catch (error) {
-      state.worker = null;
-      state.workerReady = false;
-      return null;
-    }
-  }
-
   function initializeStockfishWorker() {
     if (state.stockfishWorker || state.stockfishLoading || state.stockfishFailed) return state.stockfishWorker;
     if (!window.Worker) {
       state.stockfishFailed = true;
-      engineStatus("Workers unavailable · local fallback");
+      engineStatus("Web Workers unavailable");
+      $("retry-stockfish").hidden = false;
+      updateGameStartButtons();
       return null;
     }
     try {
       state.stockfishLoading = true;
       engineStatus("Loading Stockfish and 132 MB NNUE");
-      state.stockfishWorker = new Worker("stockfish-worker.js?v=4", { type: "module" });
-      state.stockfishWorker.onmessage = event => {
+      const worker = new Worker("stockfish-worker.js?v=4", { type: "module" });
+      state.stockfishWorker = worker;
+      armStockfishLoadWatchdog(worker);
+      worker.onmessage = event => {
+        if (state.stockfishWorker !== worker) return;
         const data = event.data || {};
         if (data.progress) {
+          armStockfishLoadWatchdog(worker);
           const progress = data.total ? ` ${Math.floor((data.loaded / data.total) * 100)}%` : "";
           engineStatus(`Downloading Stockfish NNUE${progress}`);
           return;
         }
         if (data.ready) {
+          if (state.stockfishLoadTimer !== null) clearTimeout(state.stockfishLoadTimer);
+          state.stockfishLoadTimer = null;
           state.stockfishLoading = false;
           state.stockfishReady = true;
+          state.stockfishFailed = false;
           state.stockfishName = data.engineName || state.stockfishName;
           engineStatus(`${state.stockfishName} ready`);
+          $("retry-stockfish").hidden = true;
+          updateGameStartButtons();
+          if (state.enginePaused && state.gameStarted && !state.gameOver) {
+            state.enginePaused = false;
+            state.lastClockTick = Date.now();
+            if (game.turn() !== state.playerColor) {
+              scheduleBotMove();
+            } else {
+              status("Your turn");
+              startPositionAnalysis();
+            }
+            updateClocks();
+          }
           const pendingHint = state.pendingHintSearch;
           state.pendingHintSearch = null;
           if (pendingHint && pendingHint.searchId === state.hintSearchId && isPlayersTurn()) {
@@ -553,10 +528,11 @@
           applyBotMove(data);
         }
       };
-      state.stockfishWorker.onerror = event => {
+      worker.onerror = event => {
+        if (state.stockfishWorker !== worker) return;
         handleStockfishFailure(event.message || "Stockfish worker crashed.");
       };
-      return state.stockfishWorker;
+      return worker;
     } catch (error) {
       handleStockfishFailure(error.message || "Stockfish worker could not start.");
       return null;
@@ -567,43 +543,30 @@
     state.stockfishLoading = false;
     state.stockfishReady = false;
     state.stockfishFailed = true;
-    if (state.activeSearchEngine === "stockfish") clearSearchWatchdog();
+    if (state.stockfishLoadTimer !== null) clearTimeout(state.stockfishLoadTimer);
+    state.stockfishLoadTimer = null;
+    clearSearchWatchdog();
     if (state.stockfishWorker) {
       state.stockfishWorker.terminate();
       state.stockfishWorker = null;
     }
-    engineStatus("Engine unavailable · local fallback");
+    $("retry-stockfish").hidden = false;
+    updateGameStartButtons();
+    engineStatus("Stockfish unavailable · game paused");
     $("engine-status").title = message;
-    const request = state.pendingHintSearch || state.activeSearchRequest;
-    const hintUnavailable = state.hintSearchId !== null && request && request.searchId === state.hintSearchId;
     state.pendingHintSearch = null;
-    if (hintUnavailable) {
+    if (state.hintSearchId !== null) {
       state.hintSearchId = null;
-      state.stockfishSearchId = null;
-      state.activeSearchRequest = null;
-      state.activeSearchEngine = null;
-      state.hintError = "Stockfish 20 could not load, so a hint is unavailable.";
-      renderBoard();
-      status("Hint unavailable");
-      return;
+      state.hintError = "Stockfish is unavailable, so a hint cannot be generated.";
     }
-    const shouldFallback = state.thinking &&
-      state.activeSearchEngine === "stockfish" &&
-      request && request.searchId === state.activeSearchId;
     state.stockfishSearchId = null;
-    if (shouldFallback) {
-      const fallbackRequest = { ...request, searchId: ++state.activeSearchId };
-      state.activeSearchEngine = "local";
-      state.activeSearchRequest = fallbackRequest;
-      status("Bot thinking · local engine", true);
-      startLocalSearch(fallbackRequest);
-      return;
-    }
-    if (request && request.analysis) {
-      state.activeSearchRequest = null;
-      state.activeSearchEngine = null;
-    }
-    if (!state.thinking) status("Engine unavailable · local fallback active");
+    state.activeSearchId++;
+    state.thinking = false;
+    state.enginePaused = state.gameStarted && !state.gameOver;
+    state.activeSearchRequest = null;
+    state.activeSearchEngine = null;
+    status(state.enginePaused ? "Game paused · Stockfish unavailable" : "Stockfish unavailable");
+    renderAll();
   }
 
   function applyBotMove(data) {
@@ -615,7 +578,7 @@
     state.activeSearchRequest = null;
     const move = data && data.move ? game.move(data.move) : null;
     if (!move) {
-      makeFallbackMove("Fallback move · engine returned an invalid move");
+      handleStockfishFailure("Stockfish returned an invalid move.");
       return;
     }
     state.lastMove = move;
@@ -640,27 +603,6 @@
       return Math.round(80 + ((rating - 400) / 1100) * 820);
     }
     return Math.min(1950, Math.round(900 + ((rating - 1500) / 2100) * 1050));
-  }
-
-  function startLocalSearch(request) {
-    const worker = initializeWorker();
-    if (!worker) {
-      makeFallbackMove();
-      return;
-    }
-    state.activeSearchEngine = "local";
-    state.activeSearchRequest = request;
-    armSearchWatchdog(request);
-    try {
-      worker.postMessage(request);
-    } catch (error) {
-      worker.terminate();
-      state.worker = null;
-      state.workerReady = false;
-      state.activeSearchEngine = null;
-      state.activeSearchRequest = null;
-      makeFallbackMove();
-    }
   }
 
   function sendStockfishSearch(request) {
@@ -781,7 +723,14 @@
   }
 
   function scheduleBotMove() {
-    if (state.gameOver) return;
+    if (state.gameOver || !state.gameStarted) return;
+    if (!state.stockfishReady || !state.stockfishWorker || state.stockfishFailed) {
+      state.thinking = false;
+      state.enginePaused = true;
+      status("Game paused · waiting for Stockfish");
+      renderAll();
+      return;
+    }
     state.thinking = true;
     status("Thinking…", true);
     renderBoard();
@@ -800,39 +749,17 @@
       timeMs: searchTimeMs(searchRating)
     };
     state.activeSearchRequest = request;
-    initializeStockfishWorker();
-    if (state.stockfishReady) {
-      sendStockfishSearch(request);
-    } else {
-      startLocalSearch(request);
-    }
+    sendStockfishSearch(request);
   }
 
-  function makeFallbackMove(reason = "Fallback move · engine unavailable") {
-    clearSearchWatchdog();
-    state.thinking = false;
-    state.activeSearchEngine = null;
-    state.activeSearchRequest = null;
-    status(reason);
-    const moves = game.moves({ verbose: true });
-    if (!moves.length) {
-      finishIfOver();
-      return;
-    }
-    const move = game.move(moves[Math.floor(Math.random() * moves.length)]);
-    state.lastMove = move;
-    advanceClock(move.color);
-    if (state.gameOver) {
-      status("The bot ran out of time");
-      renderAll();
-      return;
-    }
-    renderAll();
-    if (finishIfOver()) return;
-    state.lastClockTick = Date.now();
-    const hasQueuedPremove = state.premoves.length > 0;
-    playNextPremove();
-    if (!hasQueuedPremove) startPositionAnalysis();
+  function retryStockfish() {
+    if (state.stockfishLoading || state.stockfishReady) return;
+    state.stockfishFailed = false;
+    state.stockfishLoading = false;
+    engineStatus("Retrying Stockfish…");
+    $("retry-stockfish").hidden = true;
+    updateGameStartButtons();
+    initializeStockfishWorker();
   }
 
   function renderAll() {
@@ -929,7 +856,7 @@
     const botColor = state.playerColor === "w" ? "b" : "w";
     $("player-clock").textContent = clockLabel(userTime);
     $("bot-clock").textContent = clockLabel(state.clock[botColor]);
-    const clockRunning = state.clockStarted && !state.gameOver;
+    const clockRunning = state.clockStarted && !state.gameOver && !state.enginePaused;
     $("player-clock").classList.toggle("active", clockRunning && game.turn() === state.playerColor);
     $("bot-clock").classList.toggle("active", clockRunning && game.turn() === botColor);
   }
@@ -950,7 +877,7 @@
   }
 
   function tickClock() {
-    if (!state.clock || !state.clockStarted || state.premoveExecuting || state.gameOver) return;
+    if (!state.clock || !state.clockStarted || state.premoveExecuting || state.gameOver || state.enginePaused) return;
     const now = Date.now();
     const active = game.turn();
     state.clock[active] -= now - state.lastClockTick;
@@ -960,8 +887,6 @@
       state.clock[active] = 0;
       state.gameOver = true;
       state.thinking = false;
-      if (state.worker) state.worker.terminate();
-      state.worker = null;
       status(`${active === state.playerColor ? "You" : "The bot"} ran out of time`);
     }
     updateClocks();
@@ -1065,13 +990,12 @@
   }
 
   function startGame(mode = state.gameMode) {
-    if (mode === "profile" && !state.profileReady) return;
-    clearSearchWatchdog();
-    if (state.worker && state.activeSearchEngine === "local") {
-      state.worker.terminate();
-      state.worker = null;
-      state.workerReady = false;
+    if (!state.stockfishReady || state.stockfishFailed ||
+        (mode === "profile" && !state.profileReady)) {
+      status("Wait for Stockfish to finish loading before starting");
+      return;
     }
+    clearSearchWatchdog();
     if (state.stockfishWorker && state.stockfishSearchId !== null) {
       state.stockfishWorker.postMessage({ type: "stop", searchId: state.stockfishSearchId });
     }
@@ -1085,6 +1009,7 @@
     state.gameMode = mode;
     state.gameStarted = true;
     state.thinking = false;
+    state.enginePaused = false;
     state.gameOver = false;
     state.boardFlipped = false;
     state.premoves = [];
@@ -1665,7 +1590,7 @@
       : "";
     const warnings = [profile.ratingWarning, `${historyDescription}${skippedGames} Repeated opening choices and separate opening, middlegame, and endgame tendencies inform the bot; your selected style is an additional focus.`].filter(Boolean);
     $("profile-message").textContent = warnings.join(" ");
-    $("play-profile").disabled = false;
+    updateGameStartButtons();
   }
 
   async function analyzeProfile() {
@@ -1732,7 +1657,7 @@
     state.profile = null;
     state.profileReady = false;
     $("analyze-player").disabled = false;
-    $("play-profile").disabled = true;
+    updateGameStartButtons();
     $("profile-results").hidden = true;
     $("profile-message").textContent = "Player changed · analyze the new name to build its profile.";
   }
@@ -1796,6 +1721,7 @@
       status("Premoves cleared");
     });
     $("hint-button").addEventListener("click", requestHint);
+    $("retry-stockfish").addEventListener("click", retryStockfish);
     $("flip-board").addEventListener("click", () => {
       state.boardFlipped = !state.boardFlipped;
       renderBoard();
@@ -1835,9 +1761,11 @@
     renderAll();
     setInterval(tickClock, 100);
     setInterval(updateAdaptiveInsight, 600);
+    updateGameStartButtons();
     initializeStockfishWorker();
-    initializeWorker();
-    window.addEventListener("beforeunload", () => { if (state.worker) state.worker.terminate(); });
+    window.addEventListener("beforeunload", () => {
+      if (state.stockfishWorker) state.stockfishWorker.terminate();
+    });
   }
 
   init();
