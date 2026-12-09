@@ -19,11 +19,28 @@ public final class ChessServer {
     );
 
     public static void main(String[] args) throws IOException {
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 8000), 0);
+        int port = listenPort();
+        HttpServer server = HttpServer.create(new InetSocketAddress("0.0.0.0", port), 0);
         server.setExecutor(Executors.newFixedThreadPool(4));
         server.createContext("/", ChessServer::serve);
         server.start();
-        System.out.println("Quiet Square is available at http://localhost:8000");
+        System.out.println("Quiet Square is listening on port " + port);
+    }
+
+    private static int listenPort() {
+        String configuredPort = System.getenv("PORT");
+        if (configuredPort == null || configuredPort.isBlank()) return 8000;
+
+        int port;
+        try {
+            port = Integer.parseInt(configuredPort);
+        } catch (NumberFormatException error) {
+            throw new IllegalArgumentException("PORT must be a valid TCP port number.", error);
+        }
+        if (port < 1 || port > 65535) {
+            throw new IllegalArgumentException("PORT must be between 1 and 65535.");
+        }
+        return port;
     }
 
     private static void serve(HttpExchange exchange) throws IOException {
