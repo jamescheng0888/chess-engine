@@ -194,19 +194,18 @@ function recordSearchInfo(line) {
     }
   }
 
-  const now = Date.now();
-  if (multipv === 1 && depth >= activeSearch.evaluationDepth &&
-      (depth > activeSearch.evaluationDepth || now - activeSearch.lastEvalPostAt >= 120)) {
+  const isBoundedScore = /\b(?:lowerbound|upperbound)\b/i.test(line);
+  if (multipv === 1 && depth > activeSearch.evaluationDepth && !isBoundedScore) {
     const whiteSign = activeSearch.fen.split(/\s+/)[1] === "w" ? 1 : -1;
     const whiteMate = scoreMatch[1] === "mate" ? scoreValue * whiteSign : null;
     const whiteScoreCp = score * whiteSign;
     activeSearch.evaluationDepth = depth;
     activeSearch.latestWhiteScoreCp = whiteScoreCp;
     activeSearch.latestWhiteMate = whiteMate;
-    activeSearch.lastEvalPostAt = now;
     self.postMessage({
       evaluationUpdate: true,
       searchId: activeSearch.searchId,
+      fen: activeSearch.fen,
       depth,
       whiteScoreCp,
       whiteMate
@@ -403,7 +402,6 @@ async function startSearch(request) {
     ...request,
     lines: new Map(),
     evaluationDepth: 0,
-    lastEvalPostAt: 0,
     latestWhiteScoreCp: null,
     latestWhiteMate: null
   };
@@ -440,6 +438,7 @@ function finishSearch(bestMove) {
     self.postMessage({
       move: choice.move,
       searchId: search.searchId,
+      fen: search.fen,
       depth: Math.max(0, ...Array.from(search.lines.values(), (line) => line.depth)),
       evaluation: choice.evaluation,
       whiteScoreCp,
@@ -469,6 +468,7 @@ self.onmessage = (event) => {
   if (data.type !== "search" || !engine) return;
   if (activeSearch) {
     queuedSearch = data;
+    activeSearch.cancelled = true;
     engine.uci("stop");
     return;
   }

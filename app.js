@@ -28,7 +28,7 @@
     stockfishLoading: false, stockfishFailed: false, stockfishName: "Stockfish development build",
     searchTimeoutTimer: null,
     activeSearchRequest: null, activeSearchEngine: null,
-    activeSearchId: 0, stockfishSearchId: null, engineEvaluation: null
+    activeSearchId: 0, stockfishSearchId: null, engineEvaluation: null, gameStarted: false
   };
 
   function status(text, thinking = false) {
@@ -247,7 +247,19 @@
     state.searchTimeoutTimer = setTimeout(() => {
       state.searchTimeoutTimer = null;
       const activeRequest = state.activeSearchRequest;
-      if (!state.thinking || !activeRequest || activeRequest.searchId !== request.searchId) return;
+      if (!activeRequest || activeRequest.searchId !== request.searchId) return;
+      if (request.analysis) {
+        if (state.stockfishWorker) {
+          state.stockfishWorker.postMessage({ type: "stop", searchId: request.searchId });
+        }
+        state.activeSearchId++;
+        state.stockfishSearchId = null;
+        state.activeSearchEngine = null;
+        state.activeSearchRequest = null;
+        engineStatus("Position analysis timed out");
+        return;
+      }
+      if (!state.thinking) return;
       if (state.activeSearchEngine === "stockfish") {
         handleStockfishFailure("Stockfish stopped responding; switching to the local engine.");
         return;
@@ -394,6 +406,7 @@
         state.lastClockTick = Date.now();
         status(`Premove ${next.from}-${next.to} was no longer legal`);
         renderBoard();
+        startPositionAnalysis();
       }
     }, 0);
   }
@@ -420,7 +433,7 @@
   function initializeWorker() {
     if (!window.Worker || state.worker) return state.worker;
     try {
-      const worker = new Worker("engine-worker.js?v=3");
+      const worker = new Worker("engine-worker.js?v=4");
       state.worker = worker;
       worker.onmessage = event => {
         if (state.worker !== worker) return;
@@ -471,7 +484,7 @@
     try {
       state.stockfishLoading = true;
       engineStatus("Loading Stockfish and 132 MB NNUE");
-      state.stockfishWorker = new Worker("stockfish-worker.js?v=3", { type: "module" });
+      state.stockfishWorker = new Worker("stockfish-worker.js?v=4", { type: "module" });
       state.stockfishWorker.onmessage = event => {
         const data = event.data || {};
         if (data.progress) {
@@ -488,12 +501,16 @@
           state.pendingHintSearch = null;
           if (pendingHint && pendingHint.searchId === state.hintSearchId && isPlayersTurn()) {
             sendStockfishSearch(pendingHint);
+          } else if (state.gameStarted && isPlayersTurn()) {
+            startPositionAnalysis();
           }
           return;
         }
         if (data.evaluationUpdate) {
           if (data.searchId !== state.activeSearchId) return;
-          if (!state.thinking && data.searchId !== state.hintSearchId) return;
+          const request = state.activeSearchRequest;
+          const isAnalysis = request && request.analysis && request.searchId === data.searchId;
+          if (!state.thinking && data.searchId !== state.hintSearchId && !isAnalysis) return;
           setEngineEvaluation(data);
           return;
         }
@@ -503,6 +520,15 @@
         }
         if (data.move) {
           if (data.searchId !== state.activeSearchId) return;
+          const request = state.activeSearchRequest;
+          if (request && request.analysis && request.searchId === data.searchId) {
+            clearSearchWatchdog();
+            state.stockfishSearchId = null;
+            state.activeSearchEngine = null;
+            state.activeSearchRequest = null;
+            setEngineEvaluation(data);
+            return;
+          }
           if (data.searchId === state.hintSearchId) {
             state.hintSearchId = null;
             state.stockfishSearchId = null;
@@ -568,6 +594,10 @@
       startLocalSearch(fallbackRequest);
       return;
     }
+    if (request && request.analysis) {
+      state.activeSearchRequest = null;
+      state.activeSearchEngine = null;
+    }
     if (!state.thinking) status("Engine unavailable · local fallback active");
   }
 
@@ -595,7 +625,9 @@
     if (state.gameMode === "adaptive") updateAdaptiveInsight();
     if (finishIfOver()) return;
     state.lastClockTick = Date.now();
+    const hasQueuedPremove = state.premoves.length > 0;
     playNextPremove();
+    if (!hasQueuedPremove) startPositionAnalysis();
   }
 
   function searchTimeMs(rating) {
@@ -716,6 +748,33 @@
     state.adaptiveExpectedScore = score;
   }
 
+  function startPositionAnalysis() {
+    if (!state.gameStarted || state.gameOver || state.thinking || !isPlayersTurn() ||
+        state.premoves.length || !evaluationBarEnabled() ||
+        !state.stockfishReady || !state.stockfishWorker || state.activeSearchRequest) return;
+    if (state.engineEvaluation && state.engineEvaluation.fen === game.fen()) return;
+
+    const request = {
+      searchId: ++state.activeSearchId,
+      fen: game.fen(),
+      legalMoves: game.moves({ verbose: true }),
+      rating: 3600,
+      style: "universal",
+      mode: "analysis",
+      analysis: true,
+      timeMs: 1500
+    };
+    state.activeSearchRequest = request;
+    state.activeSearchEngine = "stockfish";
+    state.stockfishSearchId = request.searchId;
+    armSearchWatchdog(request);
+    try {
+      state.stockfishWorker.postMessage({ ...request, type: "search" });
+    } catch (error) {
+      handleStockfishFailure(error.message || "Stockfish could not analyze the current position.");
+    }
+  }
+
   function scheduleBotMove() {
     if (state.gameOver) return;
     state.thinking = true;
@@ -766,7 +825,9 @@
     renderAll();
     if (finishIfOver()) return;
     state.lastClockTick = Date.now();
+    const hasQueuedPremove = state.premoves.length > 0;
     playNextPremove();
+    if (!hasQueuedPremove) startPositionAnalysis();
   }
 
   function renderAll() {
@@ -808,22 +869,16 @@
     $("captured-summary").textContent = playerLost || botLost ? `${playerLost || "—"}  ·  ${botLost || "—"}` : "Captured pieces appear here";
   }
 
-  function evalMaterial() {
-    const values = { p: 1, n: 3.2, b: 3.3, r: 5, q: 9, k: 0 };
-    let white = 0;
-    for (const row of game.board()) for (const piece of row) if (piece) white += (piece.color === "w" ? 1 : -1) * values[piece.type];
-    return white;
-  }
-
   function updateEval() {
-    const evaluation = state.engineEvaluation;
-    const scoreCp = evaluation ? evaluation.whiteScoreCp : evalMaterial() * 100;
+    const storedEvaluation = state.engineEvaluation;
+    const evaluation = storedEvaluation && storedEvaluation.fen === game.fen() ? storedEvaluation : null;
+    const scoreCp = evaluation ? evaluation.whiteScoreCp : 0;
     const mate = evaluation ? evaluation.whiteMate : null;
     const whitePercent = mate !== null
       ? mate > 0 ? 95 : mate < 0 ? 5 : 50
       : Math.max(5, Math.min(95, 50 + 50 * Math.tanh(scoreCp / 400)));
     $("eval-fill").style.height = `${whitePercent}%`;
-    $("eval-label").textContent = mate !== null
+    $("eval-label").textContent = !evaluation ? "…" : mate !== null
       ? mate > 0 ? `+M${mate}` : mate < 0 ? `-M${Math.abs(mate)}` : "M0"
       : `${scoreCp > 0 ? "+" : ""}${(scoreCp / 100).toFixed(2)}`;
   }
@@ -834,9 +889,14 @@
       whiteScoreCp = data.evaluation * (game.turn() === "w" ? 1 : -1);
     }
     if (whiteScoreCp === null) return;
+    const request = state.activeSearchRequest;
+    const fen = typeof data.fen === "string" ? data.fen :
+      request && request.searchId === data.searchId ? request.fen : null;
+    if (!fen) return;
     state.engineEvaluation = {
       whiteScoreCp,
-      whiteMate: Number.isFinite(data.whiteMate) ? data.whiteMate : null
+      whiteMate: Number.isFinite(data.whiteMate) ? data.whiteMate : null,
+      fen
     };
     updateEval();
   }
@@ -1018,6 +1078,7 @@
     game.reset();
     state.engineEvaluation = null;
     state.gameMode = mode;
+    state.gameStarted = true;
     state.thinking = false;
     state.gameOver = false;
     state.boardFlipped = false;
@@ -1060,6 +1121,8 @@
     if (mode === "adaptive") updateAdaptiveInsight();
     if (state.playerColor === "b") {
       scheduleBotMove();
+    } else {
+      startPositionAnalysis();
     }
   }
 
@@ -1703,7 +1766,23 @@
         renderBoard();
       });
       $(optionId("show-eval", mode)).addEventListener("change", event => {
-        if (mode === state.gameMode) $("eval-wrap").hidden = !event.target.checked;
+        if (mode !== state.gameMode) return;
+        $("eval-wrap").hidden = !event.target.checked;
+        if (event.target.checked) {
+          startPositionAnalysis();
+          return;
+        }
+        const request = state.activeSearchRequest;
+        if (request && request.analysis) {
+          clearSearchWatchdog();
+          if (state.stockfishWorker) {
+            state.stockfishWorker.postMessage({ type: "stop", searchId: request.searchId });
+          }
+          state.activeSearchId++;
+          state.stockfishSearchId = null;
+          state.activeSearchRequest = null;
+          state.activeSearchEngine = null;
+        }
       });
     }
     $("clear-premoves").addEventListener("click", () => {

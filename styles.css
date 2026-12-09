@@ -226,3 +226,6 @@ footer span:first-child { color: #819076; font: 9px var(--mono); letter-spacing:
 @media (hover: none) and (pointer: coarse) {
   .piece.type-p.black { --piece-scale: .78; }
 }
+@supports (-webkit-touch-callout: none) {
+  .piece.type-p.black { --piece-scale: .78; }
+}

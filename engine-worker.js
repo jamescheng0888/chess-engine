@@ -253,6 +253,7 @@ self.onmessage = event => {
     if (choice.move.promotion) bestMove.promotion = choice.move.promotion;
     self.postMessage({
       searchId,
+      fen,
       move: bestMove,
       depth: completedDepth,
       elapsed: Date.now() - startedAt,
