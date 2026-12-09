@@ -1,0 +1,382 @@
+import createStockfish from "./stockfish/sf_dev.js";
+
+const ENGINE_BASE = new URL("./stockfish/", self.location.href);
+const NNUE_BASE = "https://media.githubusercontent.com/media/official-stockfish/networks/refs/heads/master/";
+
+let engine;
+let engineName = "Stockfish development build";
+let activeSearch = null;
+let queuedSearch = null;
+const lineWaiters = [];
+let configuredOptions = "";
+
+function postError(error) {
+  const message = error instanceof Error ? error.message : String(error);
+  self.postMessage({ error: true, message });
+}
+
+function onEngineLine(rawLine) {
+  const line = String(rawLine).trim();
+  if (!line) return;
+
+  const nameMatch = line.match(/^id name (.+)$/i);
+  if (nameMatch) engineName = nameMatch[1];
+
+  for (let index = lineWaiters.length - 1; index >= 0; index -= 1) {
+    const waiter = lineWaiters[index];
+    if (waiter.matches(line)) {
+      lineWaiters.splice(index, 1);
+      clearTimeout(waiter.timeout);
+      waiter.resolve(line);
+    }
+  }
+
+  if (!activeSearch) return;
+  const info = line.match(/\binfo\b/);
+  if (info) recordSearchInfo(line);
+  const bestMove = line.match(/\bbestmove\s+(\S+)/);
+  if (bestMove) finishSearch(bestMove[1]);
+}
+
+function waitForLine(matches, timeoutMs = 20000) {
+  return new Promise((resolve, reject) => {
+    const waiter = {
+      matches,
+      resolve,
+      timeout: setTimeout(() => {
+        const index = lineWaiters.indexOf(waiter);
+        if (index >= 0) lineWaiters.splice(index, 1);
+        reject(new Error("Stockfish did not respond to its UCI handshake."));
+      }, timeoutMs)
+    };
+    lineWaiters.push(waiter);
+  });
+}
+
+async function loadNetwork(filename) {
+  const url = new URL(encodeURIComponent(filename), NNUE_BASE);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 180000);
+  try {
+    const response = await fetch(url, { signal: controller.signal, cache: "force-cache" });
+    if (!response.ok) throw new Error(`Could not download the Stockfish NNUE network (${response.status}).`);
+
+    const total = Number(response.headers.get("content-length")) || 0;
+    if (!response.body || !response.body.getReader) {
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      self.postMessage({ progress: true, loaded: bytes.byteLength, total: bytes.byteLength });
+      return bytes;
+    }
+
+    const reader = response.body.getReader();
+    const chunks = [];
+    let loaded = 0;
+    let lastUpdate = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      loaded += value.byteLength;
+      const now = Date.now();
+      if (now - lastUpdate > 250 || loaded === total) {
+        self.postMessage({ progress: true, loaded, total });
+        lastUpdate = now;
+      }
+    }
+
+    const bytes = new Uint8Array(loaded);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return bytes;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function verifyNetwork(filename, network) {
+  const expected = filename.match(/^nn-([0-9a-f]{12})\.nnue$/i);
+  if (!expected || !crypto.subtle) throw new Error("Cannot verify the Stockfish NNUE network in this browser.");
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", network));
+  const actual = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("").slice(0, 12);
+  if (actual !== expected[1]) throw new Error("The downloaded Stockfish NNUE network failed its checksum.");
+}
+
+async function initialize() {
+  engine = await createStockfish({
+    locateFile: (path) => new URL(path, ENGINE_BASE).href,
+    listen: onEngineLine,
+    onError: (message) => {
+      if (!self.closed) postError(message);
+    }
+  });
+
+  const uciReady = waitForLine((line) => line === "uciok");
+  engine.uci("uci");
+  await uciReady;
+
+  const networkName = engine.getRecommendedNnue(0);
+  if (!networkName) throw new Error("Stockfish did not provide a recommended NNUE network.");
+  const network = await loadNetwork(networkName);
+  await verifyNetwork(networkName, network);
+  engine.setNnueBuffer(network, 0);
+
+  const networkReady = waitForLine((line) => line === "readyok");
+  engine.uci("isready");
+  await networkReady;
+
+  self.postMessage({ ready: true, engineName, networkName });
+}
+
+function waitUntilReady() {
+  const promise = waitForLine((line) => line === "readyok");
+  engine.uci("isready");
+  return promise;
+}
+
+async function configureSearch(request) {
+  const rating = Math.max(400, Math.min(3600, Number(request.rating) || 400));
+  const adaptiveSkillLimited = request.mode === "adaptive" && rating < 1320;
+  const strengthLimited = rating < 3600 && !adaptiveSkillLimited;
+  const elo = rating < 3000
+    ? rating
+    : 3000 + ((rating - 3000) / 600) * 190;
+  const skill = rating < 1320
+    ? Math.round(((rating - 400) / 920) * 20)
+    : 20;
+  const threads = Math.max(1, Math.min(4, Number(navigator.hardwareConcurrency) || 2));
+  const ratingMultiPv = rating === 3600 && request.mode === "profile"
+    ? 3
+    : rating < 900 ? 5 : rating < 1500 ? 4 : rating < 3600 ? 3 : 1;
+  const openingKey = String(request.fen || "").split(" ").slice(0, 4).join(" ");
+  const profileOpeningMoves = request.profile && request.profile.openingMoves && request.profile.openingMoves[openingKey];
+  const maximumLines = Math.max(1, Math.min(5, (request.legalMoves || []).length || 1));
+  const multiPv = rating === 3600 && request.mode !== "profile" ? 1 : Math.min(
+    maximumLines,
+    Math.max(ratingMultiPv, request.mode === "adaptive" ? 3 : 1, request.style === "universal" ? 1 : 2, profileOpeningMoves ? 5 : 1)
+  );
+  const options = [
+    ["Threads", threads],
+    ["Hash", 64],
+    ["UCI_LimitStrength", strengthLimited],
+    ...(strengthLimited ? [["UCI_Elo", Math.max(1320, Math.min(3190, Math.round(elo)))]] : []),
+    ["Skill Level", skill],
+    ["MultiPV", multiPv]
+  ];
+  const configKey = JSON.stringify(options);
+  if (configKey === configuredOptions) return;
+  for (const [name, value] of options) {
+    engine.uci(`setoption name ${name} value ${value}`);
+  }
+  await waitUntilReady();
+  configuredOptions = configKey;
+}
+
+function recordSearchInfo(line) {
+  const depthMatch = line.match(/\bdepth\s+(\d+)/);
+  const multipvMatch = line.match(/\bmultipv\s+(\d+)/);
+  const scoreMatch = line.match(/\bscore\s+(cp|mate)\s+(-?\d+)/);
+  const pvMatch = line.match(/\bpv\s+([a-h][1-8][a-h][1-8][nbrq]?)/i);
+  if (!depthMatch || !scoreMatch || !pvMatch) return;
+
+  const move = pvMatch[1].toLowerCase();
+  const depth = Number(depthMatch[1]);
+  const multipv = Number(multipvMatch ? multipvMatch[1] : 1);
+  const scoreValue = Number(scoreMatch[2]);
+  const score = scoreMatch[1] === "mate"
+    ? Math.sign(scoreValue) * (100000 - Math.min(99999, Math.abs(scoreValue)))
+    : scoreValue;
+  const previous = activeSearch.lines.get(move);
+  if (!previous || depth >= previous.depth) {
+    activeSearch.lines.set(move, { move, depth, multipv, score });
+  }
+}
+
+function positionPhase(fen) {
+  const fields = String(fen || "").split(" ");
+  const fullmove = Number(fields[5]) || 1;
+  if (fullmove <= 12) return "opening";
+  const placement = fields[0] || "";
+  let queens = 0;
+  let material = 0;
+  for (const piece of placement) {
+    if (piece === "q" || piece === "Q") {
+      queens++;
+      material += 4;
+    } else if (piece === "r" || piece === "R") material += 2;
+    else if (piece === "b" || piece === "B" || piece === "n" || piece === "N") material++;
+  }
+  return queens === 0 || material <= 8 ? "endgame" : "middlegame";
+}
+
+function profileMoveBias(move, uci, search, phase) {
+  const profile = search.mode === "adaptive" ? search.adaptiveProfile : search.profile;
+  if (!profile) return 0;
+  const phaseProfile = profile.phases && profile.phases[phase];
+  const features = phaseProfile && phaseProfile.moves ? phaseProfile : profile;
+  const rating = Math.max(400, Math.min(3600, Number(search.rating) || 400));
+  const strengthScale = rating >= 2900 ? 0.45 : rating >= 2200 ? 0.75 : 1;
+  const confidence = Math.max(0.25, Math.min(1, (Number(profile.sampleGames) || 1) / 12));
+  let bias = 0;
+  let openingBias = 0;
+  if (/[+#]/.test(move.san || "")) bias += (Number(features.checkRate) || 0) * 80;
+  if (move.captured) bias += (Number(features.captureRate) || 0) * 45;
+  if (["d4", "e4", "d5", "e5"].includes(move.to)) bias += (Number(features.centralRate) || 0) * 50;
+  if (move.flags && /[kq]/.test(move.flags)) bias += (Number(features.castleRate) || 0) * 65;
+  if (move.piece === "k") bias += (Number(features.kingMoveRate) || 0) * 30;
+  if (move.piece === "p") bias += (Number(features.pawnRate) || 0) * 20;
+  if (move.promotion) bias += (Number(features.promotionRate) || 0) * 100;
+  if (phase === "opening" && ["n", "b"].includes(move.piece) &&
+      move.from[1] === (move.color === "w" ? "1" : "8")) {
+    bias += (Number(features.developmentRate) || 0) * 100;
+  }
+  if (phase === "opening" && move.piece === "p" && !move.captured) {
+    bias += (Number(features.gambitRate) || 0) * 180;
+  }
+
+  if (phase === "opening" && profile.openingMoves) {
+    const key = String(search.fen || "").split(" ").slice(0, 4).join(" ");
+    const choices = profile.openingMoves[key] || [];
+    const choice = choices.find((entry) => entry.move === uci);
+    if (choice) {
+      const total = choices.reduce((sum, entry) => sum + (Number(entry.count) || 0), 0);
+      const openingScale = rating >= 2900 ? 0.65 : 1;
+      openingBias = Math.min(260, 100 + choice.count * 30) *
+        (choice.count / Math.max(1, total)) * openingScale;
+    }
+  }
+  return (bias * strengthScale + openingBias) * confidence;
+}
+
+function chooseMove(search, fallbackMove) {
+  const legalByUci = new Map(search.legalMoves.map((move) => [
+    `${move.from}${move.to}${move.promotion || ""}`,
+    move
+  ]));
+  const deepest = Math.max(0, ...Array.from(search.lines.values(), (line) => line.depth));
+  const candidates = Array.from(search.lines.values())
+    .filter((line) => line.depth === deepest && legalByUci.has(line.move))
+    .map((line) => ({ ...line, legalMove: legalByUci.get(line.move) }));
+  if (candidates.length === 0) {
+    return { move: legalByUci.get(fallbackMove) || search.legalMoves[0], evaluation: null };
+  }
+
+  const rating = Math.max(400, Math.min(3600, Number(search.rating) || 400));
+  if (rating === 3600 && search.mode !== "profile") {
+    const choice = candidates.reduce((best, candidate) => candidate.score > best.score ? candidate : best);
+    return { move: choice.legalMove, evaluation: choice.score };
+  }
+  const humanNoiseProgress = Math.max(0, Math.min(1, (3000 - rating) / 2600));
+  const temperature = search.mode === "adaptive"
+    ? 0
+    : rating >= 3000 ? 0 : 4 + 176 * Math.pow(humanNoiseProgress, 1.8);
+  const styleBias = rating >= 2900 ? 0.15 : rating >= 2200 ? 0.4 : 1;
+  const phase = positionPhase(search.fen);
+  const scoredCandidates = candidates.map((candidate) => {
+    let score = candidate.score;
+    const san = candidate.legalMove.san || "";
+    if (search.style === "tactical") {
+      if (/[+#]/.test(san)) score += 24 * styleBias;
+      if (candidate.legalMove.flags && /[ce]/.test(candidate.legalMove.flags)) score += 12 * styleBias;
+    } else if (search.style === "defensive") {
+      if (candidate.legalMove.flags && /[kq]/.test(candidate.legalMove.flags)) score += 16 * styleBias;
+      if (candidate.legalMove.piece === "k") score -= 8 * styleBias;
+    } else if (search.style === "positional") {
+      const central = new Set(["d4", "e4", "d5", "e5"]);
+      if (central.has(candidate.legalMove.to)) score += 10 * styleBias;
+    }
+    score += profileMoveBias(candidate.legalMove, candidate.move, search, phase);
+    return { ...candidate, adjustedScore: score };
+  });
+
+  const bestEngineScore = Math.max(...scoredCandidates.map((candidate) => candidate.score));
+  const winningCandidates = bestEngineScore >= 180
+    ? scoredCandidates.filter((candidate) => candidate.score > 50)
+    : scoredCandidates;
+  const selectableCandidates = winningCandidates.length ? winningCandidates : scoredCandidates;
+
+  if (temperature <= 0 || selectableCandidates.length === 1) {
+    const choice = selectableCandidates.reduce((best, candidate) => candidate.adjustedScore > best.adjustedScore ? candidate : best);
+    return { move: choice.legalMove, evaluation: choice.score };
+  }
+
+  const bestScore = Math.max(...selectableCandidates.map((candidate) => candidate.adjustedScore));
+  const weights = selectableCandidates.map((candidate) => Math.exp(
+    Math.max(-30, Math.min(0, (candidate.adjustedScore - bestScore) / temperature))
+  ));
+  const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+  let pick = Math.random() * totalWeight;
+  for (let index = 0; index < selectableCandidates.length; index += 1) {
+    pick -= weights[index];
+    if (pick <= 0) {
+      const choice = selectableCandidates[index];
+      return { move: choice.legalMove, evaluation: choice.score };
+    }
+  }
+  return { move: selectableCandidates[0].legalMove, evaluation: selectableCandidates[0].score };
+}
+
+async function startSearch(request) {
+  activeSearch = { ...request, lines: new Map() };
+  try {
+    await configureSearch(request);
+    if (!activeSearch || activeSearch.searchId !== request.searchId) return;
+    if (activeSearch.cancelled) {
+      activeSearch = null;
+      const next = queuedSearch;
+      queuedSearch = null;
+      if (next) startSearch(next);
+      return;
+    }
+    const timeMs = Math.max(12, Math.min(1950, Number(request.timeMs) || 100));
+    engine.uci(`position fen ${request.fen}`);
+    engine.uci(`go movetime ${timeMs}`);
+  } catch (error) {
+    activeSearch = null;
+    postError(error);
+  }
+}
+
+function finishSearch(bestMove) {
+  const search = activeSearch;
+  if (!search) return;
+  const choice = chooseMove(search, bestMove);
+  activeSearch = null;
+  self.postMessage({
+    move: choice.move,
+    searchId: search.searchId,
+    depth: Math.max(0, ...Array.from(search.lines.values(), (line) => line.depth)),
+    evaluation: choice.evaluation,
+    engineName
+  });
+
+  const next = queuedSearch;
+  queuedSearch = null;
+  if (next) startSearch(next);
+}
+
+self.onmessage = (event) => {
+  const data = event.data || {};
+  if (data.type === "stop") {
+    if (activeSearch && activeSearch.searchId === data.searchId) {
+      activeSearch.cancelled = true;
+      engine.uci("stop");
+    }
+    if (queuedSearch && queuedSearch.searchId === data.searchId) queuedSearch = null;
+    return;
+  }
+  if (data.type !== "search" || !engine) return;
+  if (activeSearch) {
+    queuedSearch = data;
+    engine.uci("stop");
+    return;
+  }
+  startSearch(data);
+};
+
+initialize().catch((error) => {
+  postError(error);
+  self.close();
+});

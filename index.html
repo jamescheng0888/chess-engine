@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111512">
+  <title>Quiet Square — Play chess your way</title>
+  <meta name="description" content="Play chess against a configurable, browser-based chess opponent.">
+  <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Quiet Square home"><span class="brand-mark">♞</span><span>quiet<span class="brand-light">square</span></span></a>
+      <div class="topbar-note"><span class="live-dot"></span> BROWSER CHESS STUDIO</div>
+    </header>
+
+    <main>
+      <section class="intro">
+        <div class="eyebrow">A game at your pace</div>
+        <h1>Find your next <em>move.</em></h1>
+        <p>Set the challenge, settle into a style, and play a full game of chess right here.</p>
+      </section>
+
+      <nav class="main-tabs" aria-label="Chess modes" role="tablist">
+        <button class="main-tab active" id="tab-play" role="tab" aria-selected="true" aria-controls="panel-play" data-panel="panel-play"><span>01</span> Play a bot</button>
+        <button class="main-tab" id="tab-adaptive" role="tab" aria-selected="false" aria-controls="panel-adaptive" data-panel="panel-adaptive"><span>02</span> Adaptive</button>
+        <button class="main-tab" id="tab-player" role="tab" aria-selected="false" aria-controls="panel-player" data-panel="panel-player"><span>03</span> Player model</button>
+      </nav>
+
+      <section class="mode-panel active" id="panel-play" role="tabpanel" aria-labelledby="tab-play">
+        <div class="workspace">
+          <aside class="settings-card">
+            <div class="card-heading"><div><div class="eyebrow">Configure match</div><h2>Play a bot</h2></div><span class="heading-icon">♟</span></div>
+            <label class="field-label" for="rating">Bot rating <output id="rating-value">1200</output></label>
+            <input id="rating" type="range" min="400" max="3600" step="100" value="1200">
+            <div class="range-ends"><span>400</span><span>3600</span></div>
+            <p class="field-help">An estimated strength setting for this local opponent; not a certified FIDE rating.</p>
+
+            <label class="field-label" for="style">Playing style</label>
+            <select id="style">
+              <option value="universal">Universal — balanced decisions</option>
+              <option value="tactical">Tactical — forcing play</option>
+              <option value="positional">Positional — long-term plans</option>
+              <option value="defensive">Defensive — solid and patient</option>
+            </select>
+
+            <div class="two-fields">
+              <div><label class="field-label" for="color">Your color</label><select id="color"><option value="white">White</option><option value="black">Black</option><option value="random">Random</option></select></div>
+              <div><label class="field-label" for="time-control">Time control</label><select id="time-control"><option value="60">1 min</option><option value="180">3 min</option><option value="300">5 min</option><option value="600" selected>10 min</option><option value="180+2">3 + 2</option><option value="1800">30 min</option><option value="3600">1 hour</option><option value="custom">Custom</option><option value="none">No clock</option></select></div>
+            </div>
+            <div class="custom-time" id="custom-time" hidden>
+              <label class="field-label" for="custom-seconds">Seconds per side</label>
+              <input id="custom-seconds" type="number" min="1" max="86400" step="1" value="600">
+              <label class="check-row compact"><input id="custom-increment" type="number" min="0" max="180" value="0"> increment in seconds</label>
+              <span class="field-help">Enter 1 second to 1 day (86,400 seconds).</span>
+            </div>
+            <div class="check-grid">
+              <label class="check-row"><input id="show-eval" type="checkbox"> Show material eval bar</label>
+              <label class="check-row"><input id="premoves" type="checkbox"> Allow multiple premoves</label>
+            </div>
+            <button class="primary-button" id="new-game">New game <span aria-hidden="true">↗</span></button>
+            <div class="engine-note"><span>STOCKFISH 20 DEV</span><span id="engine-status" aria-live="polite">Loads on first game</span><span>Up to 2 sec / move</span></div>
+          </aside>
+
+          <section class="game-card" aria-label="Chess game">
+            <div class="game-topline">
+              <div class="opponent"><span class="avatar">♞</span><div><strong id="opponent-name">Quiet Square</strong><small id="opponent-detail">Rated 1200 · Universal</small></div></div>
+              <div class="game-status" id="game-status" aria-live="polite"><span class="status-dot"></span> Ready to play</div>
+            </div>
+            <div class="board-row">
+              <div class="eval-wrap" id="eval-wrap" hidden aria-label="Material estimate">
+                <div class="eval-track"><div id="eval-fill"></div></div><span id="eval-label">0.0</span>
+              </div>
+              <div class="board-stage">
+                <div class="clock clock-top" id="bot-clock">10:00</div>
+                <div class="board" id="board" role="grid" aria-label="Chess board"></div>
+                <div class="clock clock-bottom" id="player-clock">10:00</div>
+              </div>
+            </div>
+            <div class="board-footer"><span id="turn-label">White to move</span><span>Drag or tap a piece to move</span></div>
+            <div class="game-subtabs" role="tablist" aria-label="Game panels">
+              <button class="subtab active" id="sub-board" data-subpanel="board-content" role="tab" aria-selected="true">Board</button>
+              <button class="subtab" id="sub-moves" data-subpanel="moves-content" role="tab" aria-selected="false">Moves <span class="subtab-count" id="move-count">0</span></button>
+              <button class="subtab" id="sub-colors" data-subpanel="colors-content" role="tab" aria-selected="false">Board colors</button>
+            </div>
+            <div class="sub-content active" id="board-content"><span>Standard chess rules · legal moves only</span><span id="captured-summary">Captured pieces appear here</span></div>
+            <div class="sub-content move-content" id="moves-content" hidden><div id="move-list" class="move-list"><span class="empty-note">Moves will appear here.</span></div></div>
+            <div class="sub-content palette-content" id="colors-content" hidden>
+              <button class="palette active" data-palette="moss" aria-label="Moss green"><i></i><i></i><span>Moss</span></button>
+              <button class="palette" data-palette="slate" aria-label="Slate blue"><i></i><i></i><span>Slate</span></button>
+              <button class="palette" data-palette="rose" aria-label="Rose"><i></i><i></i><span>Rose</span></button>
+              <button class="palette" data-palette="sand" aria-label="Sand"><i></i><i></i><span>Sand</span></button>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="mode-panel" id="panel-adaptive" role="tabpanel" aria-labelledby="tab-adaptive" hidden>
+        <div class="adaptive-card">
+          <div class="adaptive-copy"><div class="eyebrow">Stockfish 20 dev-cycle · adaptive pressure</div><h2>Engine-led play, <em>tuned to you.</em></h2><p>Enter an estimated rating. Stockfish adjusts that estimate from the changing position evaluations, observes your checks, trades, central play, and game phase, and keeps your selected style active. It starts 100 points higher, builds a larger rating edge as the game progresses, and can raise its estimate quickly when you play strongly. It aims to win, but standard chess cannot guarantee a win against every opponent; observations stay in this game.</p></div>
+          <div class="adaptive-settings">
+            <label class="field-label" for="adaptive-rating">Your estimated rating <output id="adaptive-rating-value">1200</output></label>
+            <input id="adaptive-rating" type="range" min="400" max="3300" step="100" value="1200">
+            <label class="field-label" for="adaptive-style">Playing style</label>
+            <select id="adaptive-style"><option value="universal">Universal</option><option value="tactical">Tactical</option><option value="positional">Positional</option><option value="defensive">Defensive</option></select>
+            <button class="primary-button" id="adaptive-game">Start adaptive game <span aria-hidden="true">↗</span></button>
+          </div>
+          <div class="adaptive-insight"><span class="insight-icon">⌁</span><div><strong id="adaptive-read">Start an adaptive game to let Stockfish observe your play</strong><small>Stockfish learns from each position, increases its advantage over time, and targets a win; choose universal, tactical, positional, or defensive play.</small></div></div>
+        </div>
+      </section>
+
+      <section class="mode-panel" id="panel-player" role="tabpanel" aria-labelledby="tab-player" hidden>
+        <div class="profile-card">
+          <div class="profile-intro"><div class="eyebrow">Build a playing profile</div><h2>Meet your <em>mirror match.</em></h2><p>Analyze all available public standard-chess games from Chess.com or Lichess, or import a PGN. The browser derives opening choices, phase-specific play, tactical activity, gambit offers, and broader tendencies. Choose a universal, tactical, positional, or defensive focus without discarding the player's profile.</p></div>
+          <div class="profile-form">
+            <div class="two-fields">
+              <div><label class="field-label" for="platform">Game source</label><select id="platform"><option value="chesscom">Chess.com</option><option value="lichess">Lichess.org</option><option value="fide">FIDE player / PGN import</option></select></div>
+              <div><label class="field-label" for="player-name">Player name</label><input id="player-name" type="text" maxlength="60" placeholder="Enter a public username or PGN name"></div>
+            </div>
+            <label class="field-label" for="pgn-file">Or import a PGN file</label><input id="pgn-file" type="file" accept=".pgn,text/plain">
+            <div class="profile-options">
+              <div><label class="field-label" for="profile-style">Bot variation</label><select id="profile-style"><option value="universal">Universal</option><option value="defensive">Defensive</option><option value="tactical">Tactical</option><option value="positional">Positional</option></select></div>
+              <div><label class="field-label" for="profile-rating">Bot strength (+100 suggested)</label><input id="profile-rating" type="number" min="400" max="3600" step="100" value="1700"></div>
+            </div>
+            <p class="field-help profile-rating-note" id="profile-rating-note">The bot targets about 100 points above the player’s detected rating; otherwise set a target strength manually.</p>
+            <div class="profile-clock">
+              <div><label class="field-label" for="profile-time-control">Game time</label><select id="profile-time-control"><option value="60">1 min</option><option value="180">3 min</option><option value="300">5 min</option><option value="600" selected>10 min</option><option value="180+2">3 + 2</option><option value="1800">30 min</option><option value="3600">1 hour</option><option value="custom">Custom</option><option value="none">No clock</option></select></div>
+              <div class="custom-time" id="profile-custom-time" hidden>
+                <label class="field-label" for="profile-custom-seconds">Seconds per side</label>
+                <input id="profile-custom-seconds" type="number" min="1" max="86400" step="1" value="600">
+                <label class="check-row compact"><input id="profile-custom-increment" type="number" min="0" max="180" value="0"> increment in seconds</label>
+                <span class="field-help">Enter 1 second to 1 day (86,400 seconds).</span>
+              </div>
+            </div>
+            <div class="profile-actions"><button class="secondary-button" id="analyze-player">Analyze games</button><button class="primary-button" id="play-profile" disabled>Play this model <span aria-hidden="true">↗</span></button></div>
+            <p class="field-help" id="profile-message" aria-live="polite">Chess.com and Lichess.org analyze all available public standard-chess games. FIDE does not provide a complete public game-history API; import a PGN containing the player name. Analysis stays in this browser.</p>
+          </div>
+          <div class="profile-results" id="profile-results" hidden>
+            <div><span class="eyebrow">LOCAL GAME PROFILE</span><strong id="profile-summary">No profile analyzed</strong></div>
+            <div class="stat"><strong id="profile-games">—</strong><span>games</span></div>
+            <div class="stat"><strong id="profile-captures">—</strong><span>captures / game</span></div>
+            <div class="stat"><strong id="profile-checks">—</strong><span>checks / game</span></div>
+            <div class="stat"><strong id="profile-center">—</strong><span>center moves</span></div>
+            <div class="stat"><strong id="profile-tactics">—</strong><span>tactical moves</span></div>
+            <div class="stat"><strong id="profile-gambits">—</strong><span>gambit offers / game</span></div>
+            <p class="profile-breakdown" id="profile-breakdown"></p>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer><span>QUIET SQUARE</span><span>Chess rules powered by chess.js · Opponent is an experimental local engine</span></footer>
+  </div>
+</body>
+</html>
