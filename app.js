@@ -119,6 +119,11 @@
 
   function renderBoard() {
     const boardEl = $("board");
+    const boardStage = boardEl.parentElement;
+    const topClock = state.boardFlipped ? $("player-clock") : $("bot-clock");
+    const bottomClock = state.boardFlipped ? $("bot-clock") : $("player-clock");
+    boardStage.insertBefore(topClock, boardEl);
+    boardStage.appendChild(bottomClock);
     const orientation = state.boardFlipped
       ? state.playerColor === "w" ? "b" : "w"
       : state.playerColor;
