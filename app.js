@@ -26,6 +26,7 @@
     adaptiveAverageLoss: null,
     lastClockTick: Date.now(), gameOver: false, stockfishWorker: null, stockfishReady: false,
     stockfishLoading: false, stockfishFailed: false, stockfishName: "Stockfish development build",
+    searchTimeoutTimer: null,
     activeSearchRequest: null, activeSearchEngine: null,
     activeSearchId: 0, stockfishSearchId: null, engineEvaluation: null
   };
@@ -234,6 +235,34 @@
     state.dragging = null;
   }
 
+  function clearSearchWatchdog() {
+    if (state.searchTimeoutTimer !== null) clearTimeout(state.searchTimeoutTimer);
+    state.searchTimeoutTimer = null;
+  }
+
+  function armSearchWatchdog(request) {
+    if (request.hint) return;
+    clearSearchWatchdog();
+    const timeoutMs = Math.max(10000, (Number(request.timeMs) || 0) + 8000);
+    state.searchTimeoutTimer = setTimeout(() => {
+      state.searchTimeoutTimer = null;
+      const activeRequest = state.activeSearchRequest;
+      if (!state.thinking || !activeRequest || activeRequest.searchId !== request.searchId) return;
+      if (state.activeSearchEngine === "stockfish") {
+        handleStockfishFailure("Stockfish stopped responding; switching to the local engine.");
+        return;
+      }
+      if (state.activeSearchEngine === "local") {
+        if (state.worker) state.worker.terminate();
+        state.worker = null;
+        state.workerReady = false;
+        state.activeSearchEngine = null;
+        state.activeSearchRequest = null;
+        makeFallbackMove("Fallback move · local engine timed out");
+      }
+    }, timeoutMs);
+  }
+
   function handleBoardClick(event) {
     const cell = event.target.closest && event.target.closest(".square");
     if (!cell || !$("board").contains(cell)) return;
@@ -391,22 +420,29 @@
   function initializeWorker() {
     if (!window.Worker || state.worker) return state.worker;
     try {
-      state.worker = new Worker("engine-worker.js");
-      state.worker.onmessage = event => {
+      const worker = new Worker("engine-worker.js?v=3");
+      state.worker = worker;
+      worker.onmessage = event => {
+        if (state.worker !== worker) return;
         if (event.data.ready) {
           state.workerReady = true;
           return;
         }
+        const request = state.activeSearchRequest;
+        if (!state.thinking || !request || event.data.searchId !== state.activeSearchId ||
+            event.data.searchId !== request.searchId) return;
         if (event.data.error) {
           state.activeSearchEngine = null;
           state.activeSearchRequest = null;
           makeFallbackMove();
           return;
         }
+        clearSearchWatchdog();
         applyBotMove(event.data);
       };
-      state.worker.onerror = () => {
-        state.worker.terminate();
+      worker.onerror = () => {
+        if (state.worker !== worker) return;
+        worker.terminate();
         state.worker = null;
         state.workerReady = false;
         if (state.thinking) {
@@ -435,7 +471,7 @@
     try {
       state.stockfishLoading = true;
       engineStatus("Loading Stockfish and 132 MB NNUE");
-      state.stockfishWorker = new Worker("stockfish-worker.js", { type: "module" });
+      state.stockfishWorker = new Worker("stockfish-worker.js?v=3", { type: "module" });
       state.stockfishWorker.onmessage = event => {
         const data = event.data || {};
         if (data.progress) {
@@ -500,6 +536,7 @@
     state.stockfishLoading = false;
     state.stockfishReady = false;
     state.stockfishFailed = true;
+    if (state.activeSearchEngine === "stockfish") clearSearchWatchdog();
     if (state.stockfishWorker) {
       state.stockfishWorker.terminate();
       state.stockfishWorker = null;
@@ -535,14 +572,15 @@
   }
 
   function applyBotMove(data) {
+    clearSearchWatchdog();
     if (state.gameMode === "adaptive") observeAdaptiveStrength(data.evaluation);
     setEngineEvaluation(data);
     state.thinking = false;
     state.activeSearchEngine = null;
     state.activeSearchRequest = null;
-    const move = game.move(data.move);
+    const move = data && data.move ? game.move(data.move) : null;
     if (!move) {
-      makeFallbackMove();
+      makeFallbackMove("Fallback move · engine returned an invalid move");
       return;
     }
     state.lastMove = move;
@@ -575,6 +613,7 @@
     }
     state.activeSearchEngine = "local";
     state.activeSearchRequest = request;
+    armSearchWatchdog(request);
     try {
       worker.postMessage(request);
     } catch (error) {
@@ -595,6 +634,7 @@
     state.activeSearchRequest = search;
     state.stockfishSearchId = search.searchId;
     state.lastClockTick = Date.now();
+    armSearchWatchdog(search);
     status(request.hint ? "Finding best move…" : "Bot thinking…", true);
     try {
       state.stockfishWorker.postMessage({ ...search, type: "search" });
@@ -704,11 +744,12 @@
     }
   }
 
-  function makeFallbackMove() {
+  function makeFallbackMove(reason = "Fallback move · engine unavailable") {
+    clearSearchWatchdog();
     state.thinking = false;
     state.activeSearchEngine = null;
     state.activeSearchRequest = null;
-    status("Fallback move · engine unavailable");
+    status(reason);
     const moves = game.moves({ verbose: true });
     if (!moves.length) {
       finishIfOver();
@@ -850,6 +891,7 @@
     state.clock[active] -= now - state.lastClockTick;
     state.lastClockTick = now;
     if (state.clock[active] <= 0) {
+      clearSearchWatchdog();
       state.clock[active] = 0;
       state.gameOver = true;
       state.thinking = false;
@@ -872,7 +914,7 @@
     else if (game.in_stalemate()) result = "Draw by stalemate";
     else if (game.in_threefold_repetition()) result = "Draw by repetition";
     else if (game.insufficient_material()) result = "Draw — insufficient material";
-    else if (game.in_draw()) result = "Draw";
+    else if (game.in_draw()) result = "Draw by 50-move rule";
     status(result);
     updateTurnLabel();
     return true;
@@ -959,6 +1001,7 @@
 
   function startGame(mode = state.gameMode) {
     if (mode === "profile" && !state.profileReady) return;
+    clearSearchWatchdog();
     if (state.worker && state.activeSearchEngine === "local") {
       state.worker.terminate();
       state.worker = null;
