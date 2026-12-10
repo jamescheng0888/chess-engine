@@ -506,7 +506,7 @@
     try {
       state.stockfishLoading = true;
       engineStatus("Loading Stockfish and 132 MB NNUE");
-      const worker = new Worker("stockfish-worker.js?v=9", { type: "module" });
+      const worker = new Worker("stockfish-worker.js?v=10", { type: "module" });
       state.stockfishWorker = worker;
       armStockfishLoadWatchdog(worker);
       worker.onmessage = event => {
@@ -597,7 +597,9 @@
       };
       worker.onerror = event => {
         if (state.stockfishWorker !== worker) return;
-        handleStockfishFailure(event.message || "Stockfish worker crashed.");
+        handleStockfishFailure(event.message || (state.stockfishLoading
+          ? "Stockfish worker crashed while loading the engine or NNUE."
+          : "Stockfish worker crashed while running."));
       };
       worker.onmessageerror = () => {
         if (state.stockfishWorker !== worker) return;
@@ -611,6 +613,10 @@
   }
 
   function handleStockfishFailure(message) {
+    const failureMessage = String(message || "The worker stopped without reporting an error.");
+    const visibleFailureMessage = failureMessage.length > 100
+      ? `${failureMessage.slice(0, 97)}…`
+      : failureMessage;
     state.stockfishLoading = false;
     state.stockfishReady = false;
     state.stockfishFailed = true;
@@ -624,8 +630,8 @@
     }
     $("retry-stockfish").hidden = false;
     updateGameStartButtons();
-    engineStatus("Stockfish unavailable · game paused");
-    $("engine-status").title = message;
+    engineStatus(`Stockfish unavailable · ${visibleFailureMessage}`);
+    $("engine-status").title = failureMessage;
     state.pendingHintSearch = null;
     if (state.hintSearchId !== null) {
       state.hintSearchId = null;
@@ -637,7 +643,9 @@
     state.enginePaused = state.gameStarted && !state.gameOver;
     state.activeSearchRequest = null;
     state.activeSearchEngine = null;
-    status(state.enginePaused ? "Game paused · Stockfish unavailable" : "Stockfish unavailable");
+    status(state.enginePaused
+      ? `Game paused · Stockfish unavailable: ${visibleFailureMessage}`
+      : `Stockfish unavailable: ${visibleFailureMessage}`);
     renderAll();
     scheduleStockfishRecovery();
   }

@@ -9,6 +9,7 @@ let activeSearch = null;
 let queuedSearch = null;
 const lineWaiters = [];
 let configuredOptions = "";
+let initializationStage = "Starting Stockfish";
 
 function postError(error) {
   const message = error instanceof Error ? error.message : String(error);
@@ -62,31 +63,32 @@ async function loadNetwork(filename) {
     if (!response.ok) throw new Error(`Could not download the Stockfish NNUE network (${response.status}).`);
 
     const total = Number(response.headers.get("content-length")) || 0;
-    if (!response.body || !response.body.getReader) {
-      const bytes = new Uint8Array(await response.arrayBuffer());
+    const hasKnownLength = Number.isSafeInteger(total) && total > 0 && total <= 256 * 1024 * 1024;
+    const canStreamToBuffer = response.body && typeof response.body.getReader === "function" && hasKnownLength;
+    if (!canStreamToBuffer) {
+      self.postMessage({ progress: true, loaded: 0, total: 0 });
+      const buffer = await response.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      if (!bytes.byteLength) throw new Error("The Stockfish NNUE download was empty.");
+      if (hasKnownLength && bytes.byteLength !== total) {
+        throw new Error(`The Stockfish NNUE download was incomplete (${bytes.byteLength} of ${total} bytes).`);
+      }
       self.postMessage({ progress: true, loaded: bytes.byteLength, total: bytes.byteLength });
       return bytes;
     }
 
+    const bytes = new Uint8Array(total);
     const reader = response.body.getReader();
-    let bytes = Number.isSafeInteger(total) && total > 0 && total <= 256 * 1024 * 1024
-      ? new Uint8Array(total)
-      : null;
-    let chunks = bytes ? null : [];
     let loaded = 0;
     let lastUpdate = 0;
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (bytes && loaded + value.byteLength <= bytes.byteLength) {
-        bytes.set(value, loaded);
-      } else {
-        if (bytes) {
-          chunks = [bytes.slice(0, loaded)];
-          bytes = null;
-        }
-        chunks.push(value);
+      if (loaded + value.byteLength > total) {
+        controller.abort();
+        throw new Error(`The Stockfish NNUE download exceeded its expected size (${total} bytes).`);
       }
+      bytes.set(value, loaded);
       loaded += value.byteLength;
       const now = Date.now();
       if (now - lastUpdate > 250 || loaded === total) {
@@ -95,15 +97,10 @@ async function loadNetwork(filename) {
       }
     }
 
-    if (bytes) return bytes.subarray(0, loaded);
-
-    const assembled = new Uint8Array(loaded);
-    let offset = 0;
-    for (const chunk of chunks) {
-      assembled.set(chunk, offset);
-      offset += chunk.byteLength;
+    if (loaded !== total) {
+      throw new Error(`The Stockfish NNUE download was incomplete (${loaded} of ${total} bytes).`);
     }
-    return assembled;
+    return bytes;
   } finally {
     clearTimeout(timeout);
   }
@@ -118,28 +115,43 @@ async function verifyNetwork(filename, network) {
 }
 
 async function initialize() {
+  initializationStage = "Starting Stockfish WebAssembly";
   engine = await createStockfish({
     locateFile: (path) => new URL(path, ENGINE_BASE).href,
     listen: onEngineLine,
     onError: (message) => {
-      if (!self.closed) postError(message);
+      if (!self.closed) {
+        postError(initializationStage === "Stockfish ready"
+          ? message
+          : `${initializationStage}: ${message}`);
+      }
     }
   });
 
+  initializationStage = "Starting Stockfish UCI";
   const uciReady = waitForLine((line) => line === "uciok");
   engine.uci("uci");
   await uciReady;
 
   const networkName = engine.getRecommendedNnue(0);
   if (!networkName) throw new Error("Stockfish did not provide a recommended NNUE network.");
-  const network = await loadNetwork(networkName);
-  await verifyNetwork(networkName, network);
-  engine.setNnueBuffer(network, 0);
+  initializationStage = "Downloading Stockfish NNUE";
+  let network = await loadNetwork(networkName);
+  try {
+    initializationStage = "Verifying Stockfish NNUE";
+    await verifyNetwork(networkName, network);
+    initializationStage = "Installing Stockfish NNUE";
+    engine.setNnueBuffer(network, 0);
+  } finally {
+    network = null;
+  }
 
+  initializationStage = "Finishing Stockfish initialization";
   const networkReady = waitForLine((line) => line === "readyok");
   engine.uci("isready");
   await networkReady;
 
+  initializationStage = "Stockfish ready";
   self.postMessage({ ready: true, engineName, networkName });
 }
 
@@ -509,6 +521,7 @@ self.onmessage = (event) => {
 };
 
 initialize().catch((error) => {
-  postError(error);
+  const message = error instanceof Error ? error.message : String(error);
+  postError(`${initializationStage}: ${message}`);
   self.close();
 });
