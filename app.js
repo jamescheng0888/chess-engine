@@ -12,6 +12,8 @@
     rose: ["#efd8d4", "#aa7474"],
     sand: ["#f0e2c7", "#a78c62"]
   };
+  const boardSquares = new Map();
+  let boardOrientation = null;
   const stockfishRecoveryDelays = [1000, 3000, 7000];
   const game = new Chess();
   const state = {
@@ -143,52 +145,67 @@
     const files = orientation === "w" ? "abcdefgh" : "hgfedcba";
     const ranks = orientation === "w" ? "87654321" : "12345678";
     const last = state.lastMove;
+    const legalTargets = new Set(state.legalTargets.map(move => move.to));
+    const inCheck = game.in_check();
+    const reorderSquares = boardOrientation !== orientation;
     $("flip-board").setAttribute("aria-pressed", String(state.boardFlipped));
     updateHintUI();
-    boardEl.innerHTML = "";
     for (const rank of ranks) {
       for (const file of files) {
         const square = file + rank;
         const piece = game.get(square);
-        const cell = document.createElement("button");
-        cell.type = "button";
-        cell.className = `square ${squareColor(square)}`;
-        cell.dataset.square = square;
-        cell.setAttribute("role", "gridcell");
-        cell.setAttribute("aria-label", piece ? `${piece.color === "w" ? "White" : "Black"} ${piece.type} on ${square}` : square);
-        if (state.selected === square) cell.classList.add("selected");
-        if (state.legalTargets.some(move => move.to === square)) {
-          cell.classList.add("legal");
-          if (piece) cell.classList.add("capture");
-        }
-        if (last && (last.from === square || last.to === square)) cell.classList.add("last-move");
-        if (state.hintMove && state.hintMove.from === square) cell.classList.add("hint-from");
-        if (state.hintMove && state.hintMove.to === square) cell.classList.add("hint-to");
-        if (piece && piece.type === "k" && piece.color === game.turn() && game.in_check()) cell.classList.add("check");
-        if ((orientation === "w" && file === "a") || (orientation === "b" && file === "h")) {
-          const coordinate = document.createElement("span");
-          coordinate.className = "coord";
-          coordinate.textContent = rank;
-          cell.appendChild(coordinate);
-        }
-        if ((orientation === "w" && rank === "1") || (orientation === "b" && rank === "8")) {
-          const coordinate = document.createElement("span");
-          coordinate.className = "coord";
-          coordinate.style.left = "auto";
-          coordinate.style.right = "3px";
-          coordinate.textContent = file;
-          cell.appendChild(coordinate);
-        }
-        if (piece) {
+        let squareNodes = boardSquares.get(square);
+        if (!squareNodes) {
+          const cell = document.createElement("button");
+          cell.type = "button";
+          cell.dataset.square = square;
+          cell.setAttribute("role", "gridcell");
+          const rankCoordinate = document.createElement("span");
+          rankCoordinate.className = "coord";
+          const fileCoordinate = document.createElement("span");
+          fileCoordinate.className = "coord";
+          fileCoordinate.style.left = "auto";
+          fileCoordinate.style.right = "3px";
           const glyph = document.createElement("span");
-          glyph.className = `piece type-${piece.type} ${piece.color === "w" ? "white" : "black"}`;
-          glyph.textContent = pieceSymbols[piece.color + piece.type];
           glyph.draggable = false;
-          cell.appendChild(glyph);
+          cell.append(rankCoordinate, fileCoordinate, glyph);
+          squareNodes = { cell, rankCoordinate, fileCoordinate, glyph };
+          boardSquares.set(square, squareNodes);
         }
-        boardEl.appendChild(cell);
+
+        const { cell, rankCoordinate, fileCoordinate, glyph } = squareNodes;
+        const classes = ["square", squareColor(square)];
+        if (state.selected === square) classes.push("selected");
+        if (legalTargets.has(square)) {
+          classes.push("legal");
+          if (piece) classes.push("capture");
+        }
+        if (last && (last.from === square || last.to === square)) classes.push("last-move");
+        if (state.hintMove && state.hintMove.from === square) classes.push("hint-from");
+        if (state.hintMove && state.hintMove.to === square) classes.push("hint-to");
+        if (piece && piece.type === "k" && piece.color === game.turn() && inCheck) classes.push("check");
+        const className = classes.join(" ");
+        if (cell.className !== className) cell.className = className;
+
+        const label = piece ? `${piece.color === "w" ? "White" : "Black"} ${piece.type} on ${square}` : square;
+        if (cell.getAttribute("aria-label") !== label) cell.setAttribute("aria-label", label);
+        const showRank = (orientation === "w" && file === "a") || (orientation === "b" && file === "h");
+        rankCoordinate.hidden = !showRank;
+        if (rankCoordinate.textContent !== rank) rankCoordinate.textContent = rank;
+        const showFile = (orientation === "w" && rank === "1") || (orientation === "b" && rank === "8");
+        fileCoordinate.hidden = !showFile;
+        if (fileCoordinate.textContent !== file) fileCoordinate.textContent = file;
+        glyph.hidden = !piece;
+        if (piece) {
+          const glyphClass = `piece type-${piece.type} ${piece.color === "w" ? "white" : "black"}`;
+          if (glyph.className !== glyphClass) glyph.className = glyphClass;
+          const symbol = pieceSymbols[piece.color + piece.type];
+          if (glyph.textContent !== symbol) glyph.textContent = symbol;
+        }
+        if (reorderSquares) boardEl.appendChild(cell);
       }
     }
+    boardOrientation = orientation;
     updateSummary();
     updateEval();
     renderPremoveStatus();
@@ -891,7 +908,6 @@
     renderMoves();
     updateTurnLabel();
     updateClocks();
-    updateEval();
   }
 
   function updateUndoButton() {
@@ -1051,8 +1067,10 @@
     }
     const userTime = state.clock[state.playerColor];
     const botColor = state.playerColor === "w" ? "b" : "w";
-    $("player-clock").textContent = clockLabel(userTime);
-    $("bot-clock").textContent = clockLabel(state.clock[botColor]);
+    const playerLabel = clockLabel(userTime);
+    const botLabel = clockLabel(state.clock[botColor]);
+    if ($("player-clock").textContent !== playerLabel) $("player-clock").textContent = playerLabel;
+    if ($("bot-clock").textContent !== botLabel) $("bot-clock").textContent = botLabel;
     const clockRunning = state.clockStarted && !state.gameOver && !state.enginePaused;
     $("player-clock").classList.toggle("active", clockRunning && game.turn() === state.playerColor);
     $("bot-clock").classList.toggle("active", clockRunning && game.turn() === botColor);
@@ -1248,7 +1266,7 @@
       : `Rated ${state.rating} · ${styleText}`;
     status("Ready to play");
     renderAll();
-    if (mode === "adaptive") updateAdaptiveInsight();
+    updateAdaptiveInsight();
     if (state.playerColor === "b") {
       scheduleBotMove();
     } else {
@@ -1961,7 +1979,6 @@
     applyPalette("moss");
     renderAll();
     setInterval(tickClock, 100);
-    setInterval(updateAdaptiveInsight, 600);
     updateGameStartButtons();
     initializeStockfishWorker();
     window.addEventListener("beforeunload", () => {
