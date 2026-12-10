@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" crossorigin>
   <link rel="stylesheet" href="styles.css?v=6">
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
-  <script defer src="app.js?v=6"></script>
+  <script defer src="app.js?v=7"></script>
 </head>
 <body>
   <div class="shell">
@@ -85,7 +85,7 @@
                 <div class="clock clock-bottom" id="player-clock">10:00</div>
               </div>
             </div>
-            <div class="board-footer"><span id="turn-label">White to move</span><button class="board-action-button" id="hint-button" type="button" title="Find Stockfish 20's best move for this position">Hint</button><button class="flip-board-button" id="flip-board" type="button" aria-label="Flip board orientation" aria-pressed="false">Flip board</button><span>Drag or tap a piece to move</span></div>
+            <div class="board-footer"><span id="turn-label">White to move</span><button class="board-action-button" id="undo-move" type="button" title="Undo back to your turn">Undo move</button><button class="board-action-button" id="hint-button" type="button" title="Find Stockfish 20's best move for this position">Hint</button><button class="flip-board-button" id="flip-board" type="button" aria-label="Flip board orientation" aria-pressed="false">Flip board</button><span>Drag or tap a piece to move</span></div>
             <div class="hint-message" id="hint-message" role="status" aria-live="polite" hidden></div>
             <div class="premove-status" id="premove-status" hidden aria-live="polite"><span id="premove-message"></span><button id="clear-premoves" type="button">Clear</button></div>
             <div class="game-subtabs" role="tablist" aria-label="Game panels">

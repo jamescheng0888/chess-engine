@@ -30,7 +30,7 @@
     searchTimeoutTimer: null,
     activeSearchRequest: null, activeSearchEngine: null,
     activeSearchId: 0, stockfishSearchId: null, engineEvaluation: null,
-    gameStarted: false, enginePaused: false
+    gameStarted: false, enginePaused: false, undoSnapshots: []
   };
 
   function status(text, thinking = false) {
@@ -367,10 +367,32 @@
         if (!["q", "r", "b", "n"].includes(promotion)) promotion = "q";
       }
     }
+    const undoSnapshot = createUndoSnapshot(game.turn(), isPremove);
     const move = game.move({ from, to, ...(promotion ? { promotion } : {}) });
     if (!move) return false;
+    state.undoSnapshots.push(undoSnapshot);
     userMoved(move, isPremove);
     return true;
+  }
+
+  function createUndoSnapshot(mover, isPremove = false) {
+    const clock = state.clock ? { ...state.clock } : null;
+    if (clock && state.clockStarted && !isPremove) {
+      clock[mover] = Math.max(0, clock[mover] - Math.max(0, Date.now() - state.lastClockTick));
+    }
+    return {
+      clock,
+      clockStarted: state.clockStarted,
+      lastMove: state.lastMove,
+      playerCaptures: state.playerCaptures,
+      playerChecks: state.playerChecks,
+      playerMoveCount: state.playerMoveCount,
+      adaptiveStats: state.adaptiveStats ? JSON.parse(JSON.stringify(state.adaptiveStats)) : null,
+      adaptiveEstimatedRating: state.adaptiveEstimatedRating,
+      adaptiveExpectedScore: state.adaptiveExpectedScore,
+      adaptiveAverageLoss: state.adaptiveAverageLoss,
+      engineEvaluation: state.engineEvaluation
+    };
   }
 
   function queuePremove(from, to) {
@@ -398,6 +420,7 @@
     const searchId = state.activeSearchId;
     state.premoveExecuting = true;
     renderPremoveStatus();
+    updateUndoButton();
     setTimeout(() => {
       if (searchId !== state.activeSearchId) {
         state.premoveExecuting = false;
@@ -408,6 +431,7 @@
         state.lastClockTick = Date.now();
         status(`Premove ${next.from}-${next.to} was no longer legal`);
         renderBoard();
+        updateUndoButton();
         startPositionAnalysis();
       }
     }, 0);
@@ -571,16 +595,18 @@
 
   function applyBotMove(data) {
     clearSearchWatchdog();
-    if (state.gameMode === "adaptive") observeAdaptiveStrength(data.evaluation);
-    setEngineEvaluation(data);
-    state.thinking = false;
-    state.activeSearchEngine = null;
-    state.activeSearchRequest = null;
+    const undoSnapshot = createUndoSnapshot(game.turn());
     const move = data && data.move ? game.move(data.move) : null;
     if (!move) {
       handleStockfishFailure("Stockfish returned an invalid move.");
       return;
     }
+    state.undoSnapshots.push(undoSnapshot);
+    if (state.gameMode === "adaptive") observeAdaptiveStrength(data.evaluation);
+    setEngineEvaluation(data);
+    state.thinking = false;
+    state.activeSearchEngine = null;
+    state.activeSearchRequest = null;
     state.lastMove = move;
     advanceClock(move.color);
     if (state.gameOver) {
@@ -769,13 +795,81 @@
     updateClocks();
   }
 
+  function updateUndoButton() {
+    $("undo-move").disabled =
+      !state.gameStarted || game.history().length === 0 || state.premoveExecuting;
+  }
+
+  function undoMove() {
+    if (!state.gameStarted || !game.history().length) return;
+    const wasEnginePaused = state.enginePaused;
+    clearSearchWatchdog();
+    if (state.stockfishWorker && state.stockfishSearchId !== null) {
+      try {
+        state.stockfishWorker.postMessage({ type: "stop", searchId: state.stockfishSearchId });
+      } catch (error) {
+        handleStockfishFailure(error.message || "Stockfish could not stop the current search.");
+      }
+    }
+    clearHint();
+    state.activeSearchId++;
+    state.stockfishSearchId = null;
+    state.activeSearchRequest = null;
+    state.activeSearchEngine = null;
+    state.thinking = false;
+    state.premoves = [];
+    state.premoveExecuting = false;
+    state.selected = null;
+    state.legalTargets = [];
+    state.dragging = null;
+
+    let snapshot = null;
+    let undoneCount = 0;
+    while (game.history().length && state.undoSnapshots.length && undoneCount < 2) {
+      snapshot = state.undoSnapshots.pop();
+      if (!game.undo()) {
+        state.undoSnapshots.push(snapshot);
+        snapshot = null;
+        break;
+      }
+      undoneCount++;
+      if (game.turn() === state.playerColor) break;
+    }
+    if (!snapshot) return;
+
+    state.clock = snapshot.clock;
+    state.clockStarted = snapshot.clockStarted;
+    state.lastClockTick = Date.now();
+    state.lastMove = snapshot.lastMove;
+    state.playerCaptures = snapshot.playerCaptures;
+    state.playerChecks = snapshot.playerChecks;
+    state.playerMoveCount = snapshot.playerMoveCount;
+    state.adaptiveStats = snapshot.adaptiveStats;
+    state.adaptiveEstimatedRating = snapshot.adaptiveEstimatedRating;
+    state.adaptiveExpectedScore = snapshot.adaptiveExpectedScore;
+    state.adaptiveAverageLoss = snapshot.adaptiveAverageLoss;
+    state.engineEvaluation = snapshot.engineEvaluation;
+    state.gameOver = false;
+    state.enginePaused = wasEnginePaused || state.stockfishFailed || !state.stockfishReady;
+    updateEval();
+    if (state.gameMode === "adaptive") updateAdaptiveInsight();
+    status(state.enginePaused ? "Game paused · Stockfish unavailable" : "Move undone");
+    renderAll();
+
+    if (state.enginePaused) return;
+    if (game.turn() !== state.playerColor) scheduleBotMove();
+    else startPositionAnalysis();
+  }
+
   function renderMoves() {
     const moves = game.history();
     $("move-count").textContent = String(moves.length);
+    updateUndoButton();
     if (!moves.length) {
       $("move-list").innerHTML = '<span class="empty-note">Moves will appear here.</span>';
       return;
     }
+
     let html = "";
     for (let i = 0; i < moves.length; i += 2) {
       const whiteIndex = i;
@@ -1010,6 +1104,7 @@
     state.gameStarted = true;
     state.thinking = false;
     state.enginePaused = false;
+    state.undoSnapshots = [];
     state.gameOver = false;
     state.boardFlipped = false;
     state.premoves = [];
@@ -1721,6 +1816,7 @@
       status("Premoves cleared");
     });
     $("hint-button").addEventListener("click", requestHint);
+    $("undo-move").addEventListener("click", undoMove);
     $("retry-stockfish").addEventListener("click", retryStockfish);
     $("flip-board").addEventListener("click", () => {
       state.boardFlipped = !state.boardFlipped;
