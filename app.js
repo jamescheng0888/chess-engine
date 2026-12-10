@@ -12,6 +12,7 @@
     rose: ["#efd8d4", "#aa7474"],
     sand: ["#f0e2c7", "#a78c62"]
   };
+  const stockfishRecoveryDelays = [1000, 3000, 7000];
   const game = new Chess();
   const state = {
     playerColor: "w", boardFlipped: false, selected: null, legalTargets: [], lastMove: null,
@@ -26,6 +27,9 @@
     adaptiveAverageLoss: null,
     lastClockTick: Date.now(), gameOver: false, stockfishWorker: null, stockfishReady: false,
     stockfishLoading: false, stockfishFailed: false, stockfishLoadTimer: null,
+    stockfishRecoveryTimer: null, stockfishRecoveryAttempts: 0,
+    stockfishHealthTimer: null, stockfishPingTimer: null,
+    stockfishPingId: null, stockfishPingSequence: 0,
     stockfishName: "Stockfish development build",
     searchTimeoutTimer: null,
     activeSearchRequest: null, activeSearchEngine: null,
@@ -277,6 +281,40 @@
     }, timeoutMs);
   }
 
+  function clearStockfishHealthChecks() {
+    if (state.stockfishHealthTimer !== null) clearInterval(state.stockfishHealthTimer);
+    if (state.stockfishPingTimer !== null) clearTimeout(state.stockfishPingTimer);
+    state.stockfishHealthTimer = null;
+    state.stockfishPingTimer = null;
+    state.stockfishPingId = null;
+  }
+
+  function pingStockfish(worker) {
+    if (state.stockfishWorker !== worker || !state.stockfishReady) return;
+    if (state.stockfishPingId !== null) {
+      handleStockfishFailure("Stockfish worker missed its health check.");
+      return;
+    }
+
+    const pingId = ++state.stockfishPingSequence;
+    state.stockfishPingId = pingId;
+    state.stockfishPingTimer = setTimeout(() => {
+      if (state.stockfishWorker === worker && state.stockfishPingId === pingId) {
+        handleStockfishFailure("Stockfish worker stopped responding.");
+      }
+    }, 15000);
+    try {
+      worker.postMessage({ type: "ping", pingId });
+    } catch (error) {
+      handleStockfishFailure(error.message || "Stockfish health check failed.");
+    }
+  }
+
+  function startStockfishHealthChecks(worker) {
+    clearStockfishHealthChecks();
+    state.stockfishHealthTimer = setInterval(() => pingStockfish(worker), 20000);
+  }
+
   function handleBoardClick(event) {
     const cell = event.target.closest && event.target.closest(".square");
     if (!cell || !$("board").contains(cell)) return;
@@ -468,12 +506,20 @@
     try {
       state.stockfishLoading = true;
       engineStatus("Loading Stockfish and 132 MB NNUE");
-      const worker = new Worker("stockfish-worker.js?v=4", { type: "module" });
+      const worker = new Worker("stockfish-worker.js?v=9", { type: "module" });
       state.stockfishWorker = worker;
       armStockfishLoadWatchdog(worker);
       worker.onmessage = event => {
         if (state.stockfishWorker !== worker) return;
         const data = event.data || {};
+        if (data.pong) {
+          if (data.pingId === state.stockfishPingId) {
+            if (state.stockfishPingTimer !== null) clearTimeout(state.stockfishPingTimer);
+            state.stockfishPingTimer = null;
+            state.stockfishPingId = null;
+          }
+          return;
+        }
         if (data.progress) {
           armStockfishLoadWatchdog(worker);
           const progress = data.total ? ` ${Math.floor((data.loaded / data.total) * 100)}%` : "";
@@ -483,9 +529,13 @@
         if (data.ready) {
           if (state.stockfishLoadTimer !== null) clearTimeout(state.stockfishLoadTimer);
           state.stockfishLoadTimer = null;
+          if (state.stockfishRecoveryTimer !== null) clearTimeout(state.stockfishRecoveryTimer);
+          state.stockfishRecoveryTimer = null;
+          state.stockfishRecoveryAttempts = 0;
           state.stockfishLoading = false;
           state.stockfishReady = true;
           state.stockfishFailed = false;
+          startStockfishHealthChecks(worker);
           state.stockfishName = data.engineName || state.stockfishName;
           engineStatus(`${state.stockfishName} ready`);
           $("retry-stockfish").hidden = true;
@@ -510,14 +560,7 @@
           }
           return;
         }
-        if (data.evaluationUpdate) {
-          if (data.searchId !== state.activeSearchId) return;
-          const request = state.activeSearchRequest;
-          const isAnalysis = request && request.analysis && request.searchId === data.searchId;
-          if (!state.thinking && data.searchId !== state.hintSearchId && !isAnalysis) return;
-          setEngineEvaluation(data);
-          return;
-        }
+        if (data.evaluationUpdate) return;
         if (data.error) {
           handleStockfishFailure(data.message || "Stockfish could not start.");
           return;
@@ -556,6 +599,10 @@
         if (state.stockfishWorker !== worker) return;
         handleStockfishFailure(event.message || "Stockfish worker crashed.");
       };
+      worker.onmessageerror = () => {
+        if (state.stockfishWorker !== worker) return;
+        handleStockfishFailure("Stockfish worker sent an unreadable message.");
+      };
       return worker;
     } catch (error) {
       handleStockfishFailure(error.message || "Stockfish worker could not start.");
@@ -567,6 +614,7 @@
     state.stockfishLoading = false;
     state.stockfishReady = false;
     state.stockfishFailed = true;
+    clearStockfishHealthChecks();
     if (state.stockfishLoadTimer !== null) clearTimeout(state.stockfishLoadTimer);
     state.stockfishLoadTimer = null;
     clearSearchWatchdog();
@@ -591,6 +639,26 @@
     state.activeSearchEngine = null;
     status(state.enginePaused ? "Game paused · Stockfish unavailable" : "Stockfish unavailable");
     renderAll();
+    scheduleStockfishRecovery();
+  }
+
+  function scheduleStockfishRecovery() {
+    if (state.stockfishRecoveryTimer !== null) return;
+    if (state.stockfishRecoveryAttempts >= stockfishRecoveryDelays.length) {
+      $("retry-stockfish").hidden = false;
+      return;
+    }
+
+    const attempt = ++state.stockfishRecoveryAttempts;
+    const delay = stockfishRecoveryDelays[attempt - 1];
+    $("retry-stockfish").hidden = true;
+    engineStatus(`Restarting Stockfish (${attempt}/${stockfishRecoveryDelays.length})…`);
+    state.stockfishRecoveryTimer = setTimeout(() => {
+      state.stockfishRecoveryTimer = null;
+      if (state.stockfishReady || state.stockfishLoading || state.stockfishWorker) return;
+      state.stockfishFailed = false;
+      initializeStockfishWorker();
+    }, delay);
   }
 
   function applyBotMove(data) {
@@ -648,13 +716,30 @@
     }
   }
 
+  function immediateDrawMoves(legalMoves) {
+    const drawMoves = [];
+    for (const move of legalMoves) {
+      const applied = game.move({
+        from: move.from,
+        to: move.to,
+        ...(move.promotion ? { promotion: move.promotion } : {})
+      });
+      if (!applied) continue;
+      if (game.in_draw()) drawMoves.push(`${move.from}${move.to}${move.promotion || ""}`);
+      game.undo();
+    }
+    return drawMoves;
+  }
+
   function requestHint() {
     if (!isPlayersTurn() || state.hintSearchId !== null) return;
     clearHint();
+    const legalMoves = game.moves({ verbose: true });
     const request = {
       searchId: ++state.activeSearchId,
       fen: game.fen(),
-      legalMoves: game.moves({ verbose: true }),
+      legalMoves,
+      drawMoves: immediateDrawMoves(legalMoves),
       rating: 3600,
       style: "universal",
       mode: "hint",
@@ -735,7 +820,7 @@
       style: "universal",
       mode: "analysis",
       analysis: true,
-      timeMs: 1500
+      timeMs: 1800
     };
     state.activeSearchRequest = request;
     state.activeSearchEngine = "stockfish";
@@ -762,10 +847,12 @@
     renderBoard();
     const adaptive = state.gameMode === "adaptive";
     const searchRating = adaptive ? adaptiveSearchRating() : state.rating;
+    const legalMoves = game.moves({ verbose: true });
     const request = {
       searchId: ++state.activeSearchId,
       fen: game.fen(),
-      legalMoves: game.moves({ verbose: true }),
+      legalMoves,
+      drawMoves: immediateDrawMoves(legalMoves),
       rating: searchRating,
       style: state.style,
       mode: state.gameMode,
@@ -780,6 +867,9 @@
 
   function retryStockfish() {
     if (state.stockfishLoading || state.stockfishReady) return;
+    if (state.stockfishRecoveryTimer !== null) clearTimeout(state.stockfishRecoveryTimer);
+    state.stockfishRecoveryTimer = null;
+    state.stockfishRecoveryAttempts = 0;
     state.stockfishFailed = false;
     state.stockfishLoading = false;
     engineStatus("Retrying Stockfish…");
@@ -793,6 +883,7 @@
     renderMoves();
     updateTurnLabel();
     updateClocks();
+    updateEval();
   }
 
   function updateUndoButton() {
@@ -898,13 +989,17 @@
   function updateEval() {
     const storedEvaluation = state.engineEvaluation;
     const evaluation = storedEvaluation && storedEvaluation.fen === game.fen() ? storedEvaluation : null;
-    const scoreCp = evaluation ? evaluation.whiteScoreCp : 0;
+    if (!evaluation) {
+      $("eval-label").textContent = "…";
+      return;
+    }
+    const scoreCp = evaluation.whiteScoreCp;
     const mate = evaluation ? evaluation.whiteMate : null;
     const whitePercent = mate !== null
       ? mate > 0 ? 95 : mate < 0 ? 5 : 50
       : Math.max(5, Math.min(95, 50 + 50 * Math.tanh(scoreCp / 400)));
     $("eval-fill").style.height = `${whitePercent}%`;
-    $("eval-label").textContent = !evaluation ? "…" : mate !== null
+    $("eval-label").textContent = mate !== null
       ? mate > 0 ? `+M${mate}` : mate < 0 ? `-M${Math.abs(mate)}` : "M0"
       : `${scoreCp > 0 ? "+" : ""}${(scoreCp / 100).toFixed(2)}`;
   }
@@ -1100,6 +1195,8 @@
     state.activeSearchEngine = null;
     game.reset();
     state.engineEvaluation = null;
+    $("eval-fill").style.height = "50%";
+    $("eval-label").textContent = "…";
     state.gameMode = mode;
     state.gameStarted = true;
     state.thinking = false;
@@ -1860,6 +1957,9 @@
     updateGameStartButtons();
     initializeStockfishWorker();
     window.addEventListener("beforeunload", () => {
+      if (state.stockfishLoadTimer !== null) clearTimeout(state.stockfishLoadTimer);
+      if (state.stockfishRecoveryTimer !== null) clearTimeout(state.stockfishRecoveryTimer);
+      clearStockfishHealthChecks();
       if (state.stockfishWorker) state.stockfishWorker.terminate();
     });
   }

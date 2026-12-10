@@ -10,9 +10,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="styles.css?v=7">
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
-  <script defer src="app.js?v=7"></script>
+  <script defer src="app.js?v=13"></script>
 </head>
 <body>
   <div class="shell">
@@ -76,7 +76,7 @@
               <div class="game-status" id="game-status" aria-live="polite"><span class="status-dot"></span> Ready to play</div>
             </div>
             <div class="board-row">
-              <div class="eval-wrap" id="eval-wrap" hidden aria-label="Position evaluation" title="Live engine evaluation; a material estimate is shown until engine analysis is available.">
+              <div class="eval-wrap" id="eval-wrap" hidden aria-label="Position evaluation" title="Stockfish score for the current position; the last score stays visible while a new position is analyzed.">
                 <div class="eval-track"><div id="eval-fill"></div></div><span id="eval-label">0.00</span>
               </div>
               <div class="board-stage">
