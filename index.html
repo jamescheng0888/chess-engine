@@ -10,9 +10,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=7">
+  <link rel="stylesheet" href="styles.css?v=8">
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
-  <script defer src="app.js?v=15"></script>
+  <script defer src="app.js?v=17"></script>
 </head>
 <body>
   <div class="shell">
@@ -136,9 +136,9 @@
             <label class="field-label" for="pgn-file">Or import a PGN file</label><input id="pgn-file" type="file" accept=".pgn,text/plain">
             <div class="profile-options">
               <div><label class="field-label" for="profile-style">Bot variation</label><select id="profile-style"><option value="universal">Universal</option><option value="defensive">Defensive</option><option value="tactical">Tactical</option><option value="positional">Positional</option></select></div>
-              <div><label class="field-label" for="profile-rating">Bot strength (+100 suggested)</label><input id="profile-rating" type="number" min="400" max="3600" step="100" value="1700"></div>
+              <div><span class="field-label">Bot strength · automatic</span><output class="profile-rating-output" id="profile-rating">—</output></div>
             </div>
-            <p class="field-help profile-rating-note" id="profile-rating-note">The bot targets about 100 points above the player’s detected rating; otherwise set a target strength manually.</p>
+            <p class="field-help profile-rating-note" id="profile-rating-note">The mirror rating is derived from Elo tags in the analyzed games, calibrated to the app scale, and set 100 points higher. It cannot be selected manually.</p>
             <div class="profile-clock">
               <div><label class="field-label" for="profile-time-control">Game time</label><select id="profile-time-control"><option value="60">1 min</option><option value="180">3 min</option><option value="300">5 min</option><option value="600" selected>10 min</option><option value="180+2">3 + 2</option><option value="1800">30 min</option><option value="3600">1 hour</option><option value="custom">Custom</option><option value="none">No clock</option></select></div>
               <div class="custom-time" id="profile-custom-time" hidden>
@@ -165,6 +165,16 @@
             <div class="stat"><strong id="profile-center">—</strong><span>center moves</span></div>
             <div class="stat"><strong id="profile-tactics">—</strong><span>tactical moves</span></div>
             <div class="stat"><strong id="profile-gambits">—</strong><span>gambit offers / game</span></div>
+            <div class="stat"><strong id="profile-score">—</strong><span>overall score / 100</span></div>
+            <div class="stat"><strong id="profile-opening-accuracy">—</strong><span>opening accuracy</span></div>
+            <div class="stat"><strong id="profile-middlegame-accuracy">—</strong><span>middlegame accuracy</span></div>
+            <div class="stat"><strong id="profile-endgame-accuracy">—</strong><span>endgame accuracy</span></div>
+            <div class="profile-openings">
+              <div><strong>Best opening · White</strong><span id="profile-best-white">—</span></div>
+              <div><strong>Worst opening · White</strong><span id="profile-worst-white">—</span></div>
+              <div><strong>Best opening · Black</strong><span id="profile-best-black">—</span></div>
+              <div><strong>Worst opening · Black</strong><span id="profile-worst-black">—</span></div>
+            </div>
             <p class="profile-breakdown" id="profile-breakdown"></p>
           </div>
         </div>

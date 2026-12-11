@@ -175,13 +175,16 @@ async function configureSearch(request) {
   const threads = Math.max(1, Math.min(2, Number(navigator.hardwareConcurrency) || 2));
   const ratingMultiPv = rating < 900 ? 4 : rating < 1500 ? 3 : 2;
   const openingKey = String(request.fen || "").split(" ").slice(0, 4).join(" ");
-  const profileOpeningMoves = request.profile && request.profile.openingMoves && request.profile.openingMoves[openingKey];
+  const profileMoves = request.profile && (
+    request.profile.positionMoves && request.profile.positionMoves[openingKey] ||
+    request.profile.openingMoves && request.profile.openingMoves[openingKey]
+  );
   const maximumLines = Math.max(1, Math.min(5, (request.legalMoves || []).length || 1));
   const multiPv = rating === 3600
     ? 1
     : Math.min(
       maximumLines,
-      Math.max(ratingMultiPv, request.mode === "adaptive" ? 2 : 1, request.style === "universal" ? 1 : 2, profileOpeningMoves && rating < 3000 ? 3 : 1)
+      Math.max(ratingMultiPv, request.mode === "adaptive" ? 2 : 1, request.style === "universal" ? 1 : 2, profileMoves && rating < 3600 ? 3 : 1)
     );
   const options = [
     ["Threads", threads],
@@ -291,13 +294,14 @@ function humanPhaseBias(move, rating, phase, fen) {
 function profileMoveBias(move, uci, search, phase) {
   const profile = search.mode === "adaptive" ? search.adaptiveProfile : search.profile;
   if (!profile) return 0;
+  const isMirrorProfile = search.mode === "profile";
   const phaseProfile = profile.phases && profile.phases[phase];
   const features = phaseProfile && phaseProfile.moves ? phaseProfile : profile;
   const rating = Math.max(400, Math.min(3600, Number(search.rating) || 400));
   const strengthScale = rating >= 2900 ? 0.45 : rating >= 2200 ? 0.75 : 1;
   const confidence = Math.max(0.25, Math.min(1, (Number(profile.sampleGames) || 1) / 12));
   let bias = 0;
-  let openingBias = 0;
+  let repertoireBias = 0;
   if (/[+#]/.test(move.san || "")) bias += (Number(features.checkRate) || 0) * 80;
   if (move.captured) bias += (Number(features.captureRate) || 0) * 45;
   if (["d4", "e4", "d5", "e5"].includes(move.to)) bias += (Number(features.centralRate) || 0) * 50;
@@ -313,21 +317,25 @@ function profileMoveBias(move, uci, search, phase) {
     bias += (Number(features.gambitRate) || 0) * 180;
   }
 
-  if (phase === "opening" && profile.openingMoves) {
+  if (profile.positionMoves || (phase === "opening" && profile.openingMoves)) {
     const key = String(search.fen || "").split(" ").slice(0, 4).join(" ");
-    const choices = profile.openingMoves[key] || [];
+    const choices = profile.positionMoves && profile.positionMoves[key] ||
+      (phase === "opening" && profile.openingMoves && profile.openingMoves[key]) || [];
     const choice = choices.find((entry) => entry.move === uci);
     if (choice) {
       const total = choices.reduce((sum, entry) => sum + (Number(entry.count) || 0), 0);
-      const openingScale = rating >= 2900 ? 0.65 : 1;
-      openingBias = Math.min(260, 100 + choice.count * 30) *
-        (choice.count / Math.max(1, total)) * openingScale;
+      const positionScale = phase === "opening" ? 1.1 : 1;
+      repertoireBias = Math.min(300, 100 + choice.count * 40) *
+        (choice.count / Math.max(1, total)) * positionScale;
     }
   }
-  const preference = (bias * strengthScale + openingBias) * confidence;
-  const maximumBias = rating >= 3000
-    ? 20 * ((3600 - rating) / 600)
-    : 80;
+  const preference = (bias * strengthScale + repertoireBias) * confidence;
+  const profileBiasLimit = rating >= 3000
+    ? 80 * ((3600 - rating) / 600)
+    : 180 - 100 * Math.max(0, Math.min(1, (rating - 400) / 2600));
+  const maximumBias = isMirrorProfile
+    ? profileBiasLimit
+    : rating >= 3000 ? 20 * ((3600 - rating) / 600) : 80;
   return Math.max(0, Math.min(maximumBias, preference));
 }
 
@@ -367,7 +375,7 @@ function chooseMove(search, fallbackMove) {
   const humanNoiseProgress = Math.max(0, Math.min(1, (2900 - rating) / 2500));
   const phase = positionPhase(search.fen);
   const phaseVariance = phase === "opening" ? 0.75 : phase === "endgame" ? 0.6 : 1;
-  const temperature = search.mode === "adaptive" || rating >= 3000
+  const temperature = search.mode === "adaptive" || search.mode === "profile" || rating >= 3000
     ? 0
     : 28 * Math.pow(humanNoiseProgress, 1.5) * phaseVariance;
   const styleBias = rating >= 3000 ? 0.15 : rating >= 2200 ? 0.75 : 1;
@@ -391,7 +399,9 @@ function chooseMove(search, fallbackMove) {
     return { ...candidate, adjustedScore: score };
   });
 
-  const maximumLoss = moveLossLimit(rating);
+  const maximumLoss = search.mode === "profile"
+    ? Math.min(moveLossLimit(rating), 25)
+    : moveLossLimit(rating);
   if (search.mode === "adaptive") {
     const fallbackCandidate = scoredCandidates.find((candidate) => candidate.move === fallbackMove);
     if (fallbackCandidate) {
