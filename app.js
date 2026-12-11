@@ -16,6 +16,7 @@
   let boardOrientation = null;
   const stockfishRecoveryDelays = [1000, 3000, 7000];
   const maximumProfilePositionMoves = 12000;
+  const maximumProfileAccuracySamplesPerPhase = 200;
   const game = new Chess();
   const state = {
     playerColor: "w", boardFlipped: false, selected: null, legalTargets: [], lastMove: null,
@@ -1921,11 +1922,31 @@
     return position.game_over() ? { whiteScoreCp: 0 } : null;
   }
 
-  function evaluateProfilePosition(fen, signal) {
+  function selectProfileAccuracySamples(samples) {
+    const selected = [];
+    for (const phase of ["opening", "middlegame", "endgame"]) {
+      const phaseSamples = samples.filter((sample) => sample.phase === phase);
+      const sampleCount = Math.min(maximumProfileAccuracySamplesPerPhase, phaseSamples.length);
+      for (let index = 0; index < sampleCount; index++) {
+        const sampleIndex = Math.floor((index + 0.5) * phaseSamples.length / sampleCount);
+        selected.push(phaseSamples[sampleIndex]);
+      }
+    }
+    return selected;
+  }
+
+  function evaluateProfilePosition(fen, signal, evaluationCache) {
     if (signal.aborted) return Promise.reject(new Error("Profile analysis cancelled."));
+    const cacheKey = String(fen).split(/\s+/).slice(0, 5).join(" ");
+    const cachedEvaluation = evaluationCache.get(cacheKey);
+    if (cachedEvaluation) return Promise.resolve(cachedEvaluation);
+
     const position = new Chess(fen);
     const terminalEvaluation = terminalPositionEvaluation(position);
-    if (terminalEvaluation) return Promise.resolve(terminalEvaluation);
+    if (terminalEvaluation) {
+      evaluationCache.set(cacheKey, terminalEvaluation);
+      return Promise.resolve(terminalEvaluation);
+    }
     if (!state.stockfishReady || !state.stockfishWorker) {
       return Promise.reject(new Error("Stockfish is not ready to analyze profile positions."));
     }
@@ -1982,6 +2003,9 @@
       } catch (error) {
         handleStockfishFailure(error.message || "Could not start profile position analysis.");
       }
+    }).then((evaluation) => {
+      evaluationCache.set(cacheKey, evaluation);
+      return evaluation;
     });
   }
 
@@ -1994,7 +2018,7 @@
     if (state.gameStarted && !state.gameOver) {
       throw new Error("Finish the active game before running engine-based profile accuracy analysis.");
     }
-    const samples = profile.accuracySamples || [];
+    const samples = selectProfileAccuracySamples(profile.accuracySamples || []);
     if (!samples.length) throw new Error("No representative moves were available for accuracy analysis.");
 
     state.profileAccuracyAnalyzing = true;
@@ -2003,7 +2027,7 @@
     $("pgn-file").disabled = true;
     updateGameStartButtons();
     $("profile-message").textContent =
-      `Waiting for Stockfish to estimate move accuracy across ${profile.games} analyzed games…`;
+      `Waiting for Stockfish to estimate accuracy from ${samples.length} representative move samples…`;
     try {
       if (state.activeSearchRequest && state.stockfishWorker) {
         const activeRequest = state.activeSearchRequest;
@@ -2022,11 +2046,12 @@
         endgame: { score: 0, count: 0 },
         overall: { score: 0, count: 0 }
       };
+      const evaluationCache = new Map();
       for (let index = 0; index < samples.length; index++) {
         if (signal.aborted) throw new Error("Profile analysis cancelled.");
         const sample = samples[index];
-        const before = await evaluateProfilePosition(sample.beforeFen, signal);
-        const after = await evaluateProfilePosition(sample.afterFen, signal);
+        const before = await evaluateProfilePosition(sample.beforeFen, signal, evaluationCache);
+        const after = await evaluateProfilePosition(sample.afterFen, signal, evaluationCache);
         if (Number.isFinite(before.whiteScoreCp) && Number.isFinite(after.whiteScoreCp)) {
           const sign = sample.color === "w" ? 1 : -1;
           const lostScore = Math.max(
@@ -2041,7 +2066,7 @@
         }
         if (index % 8 === 0 || index === samples.length - 1) {
           $("profile-message").textContent =
-            `Estimating move accuracy · ${index + 1} of ${samples.length} representative positions`;
+            `Estimating move accuracy · ${index + 1} of ${samples.length} sampled moves`;
           await new Promise(resolve => setTimeout(resolve, 0));
         }
       }
@@ -2125,7 +2150,7 @@
       : "";
     const accuracyDescription = profile.accuracyError
       ? ` Engine-based accuracy could not be completed: ${profile.accuracyError}`
-      : " Accuracy and the 0–100 score are estimates from up to one representative move per phase in each analyzed game, evaluated by Stockfish; they are not official platform scores.";
+      : " Accuracy and the 0–100 score are estimates from up to 200 evenly distributed representative moves per phase across the analyzed games, evaluated by Stockfish; they are not official platform scores.";
     const ratingDescription = profile.botRating
       ? ""
       : " No Elo tags were found in the analyzed games, so the automatic mirror rating and play button remain unavailable.";
