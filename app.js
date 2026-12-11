@@ -16,7 +16,7 @@
   let boardOrientation = null;
   const stockfishRecoveryDelays = [1000, 3000, 7000];
   const maximumProfilePositionMoves = 12000;
-  const maximumProfileAccuracySamplesPerPhase = 200;
+  const maximumProfileAccuracySamples = 1500;
   const game = new Chess();
   const state = {
     playerColor: "w", boardFlipped: false, selected: null, legalTargets: [], lastMove: null,
@@ -1924,9 +1924,33 @@
 
   function selectProfileAccuracySamples(samples) {
     const selected = [];
-    for (const phase of ["opening", "middlegame", "endgame"]) {
-      const phaseSamples = samples.filter((sample) => sample.phase === phase);
-      const sampleCount = Math.min(maximumProfileAccuracySamplesPerPhase, phaseSamples.length);
+    const phases = ["opening", "middlegame", "endgame"];
+    const samplesByPhase = new Map(phases.map((phase) => [
+      phase,
+      samples.filter((sample) => sample.phase === phase)
+    ]));
+    const selectedCounts = new Map(phases.map((phase) => [phase, 0]));
+    let remainingCount = Math.min(
+      maximumProfileAccuracySamples,
+      Array.from(samplesByPhase.values()).reduce((total, phaseSamples) => total + phaseSamples.length, 0)
+    );
+
+    while (remainingCount > 0) {
+      const availablePhases = phases.filter(
+        (phase) => selectedCounts.get(phase) < samplesByPhase.get(phase).length
+      );
+      const phaseAllocation = Math.max(1, Math.floor(remainingCount / availablePhases.length));
+      for (const phase of availablePhases) {
+        const remainingInPhase = samplesByPhase.get(phase).length - selectedCounts.get(phase);
+        const allocation = Math.min(remainingInPhase, phaseAllocation, remainingCount);
+        selectedCounts.set(phase, selectedCounts.get(phase) + allocation);
+        remainingCount -= allocation;
+      }
+    }
+
+    for (const phase of phases) {
+      const phaseSamples = samplesByPhase.get(phase);
+      const sampleCount = selectedCounts.get(phase);
       for (let index = 0; index < sampleCount; index++) {
         const sampleIndex = Math.floor((index + 0.5) * phaseSamples.length / sampleCount);
         selected.push(phaseSamples[sampleIndex]);
@@ -2027,7 +2051,7 @@
     $("pgn-file").disabled = true;
     updateGameStartButtons();
     $("profile-message").textContent =
-      `Waiting for Stockfish to estimate accuracy from ${samples.length} representative move samples…`;
+      `Waiting for Stockfish to estimate accuracy from ${samples.length} representative positions…`;
     try {
       if (state.activeSearchRequest && state.stockfishWorker) {
         const activeRequest = state.activeSearchRequest;
@@ -2066,7 +2090,7 @@
         }
         if (index % 8 === 0 || index === samples.length - 1) {
           $("profile-message").textContent =
-            `Estimating move accuracy · ${index + 1} of ${samples.length} sampled moves`;
+            `Estimating move accuracy · ${index + 1} of ${samples.length} representative positions`;
           await new Promise(resolve => setTimeout(resolve, 0));
         }
       }
@@ -2150,7 +2174,7 @@
       : "";
     const accuracyDescription = profile.accuracyError
       ? ` Engine-based accuracy could not be completed: ${profile.accuracyError}`
-      : " Accuracy and the 0–100 score are estimates from up to 200 evenly distributed representative moves per phase across the analyzed games, evaluated by Stockfish; they are not official platform scores.";
+      : " Accuracy and the 0–100 score are estimates from up to 1,500 evenly distributed representative positions across the opening, middlegame, and endgame, evaluated by Stockfish; they are not official platform scores.";
     const ratingDescription = profile.botRating
       ? ""
       : " No Elo tags were found in the analyzed games, so the automatic mirror rating and play button remain unavailable.";
