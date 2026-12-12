@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" crossorigin>
   <link rel="stylesheet" href="styles.css?v=18">
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
-  <script defer src="app.js?v=38"></script>
+  <script defer src="app.js?v=39"></script>
 </head>
 <body>
   <div class="shell">
@@ -63,7 +63,8 @@
             </div>
             <div class="check-grid">
               <label class="check-row" title="During the bot's turn, drag or tap your pieces to queue multiple premoves."><input id="premoves" type="checkbox"> Allow multiple premoves</label>
-              <p class="field-help">The evaluation bar stays visible throughout each game. During the bot's turn, drag or tap your pieces to queue premoves; queued moves appear below the board.</p>
+              <label class="check-row"><input id="eval-bar" type="checkbox" checked> Show evaluation bar</label>
+              <p class="field-help">During the bot's turn, drag or tap your pieces to queue premoves; queued moves appear below the board.</p>
             </div>
             <button class="primary-button" id="new-game" disabled>New game <span aria-hidden="true">↗</span></button>
             <div class="engine-note"><span>STOCKFISH 20 DEV</span><span id="engine-status" aria-live="polite">Loading in background</span><button id="retry-stockfish" type="button" hidden>Retry</button><span>Up to 2 sec / move</span></div>
@@ -84,7 +85,7 @@
                 <div class="clock clock-bottom" id="player-clock">10:00</div>
               </div>
             </div>
-            <div class="board-footer"><span id="turn-label">White to move</span><button class="board-action-button" id="undo-move" type="button" title="Undo back to your turn">Undo move</button><button class="board-action-button" id="hint-button" type="button" title="Find Stockfish 20's best move for this position">Hint</button><button class="flip-board-button" id="flip-board" type="button" aria-label="Flip board orientation" aria-pressed="false">Flip board</button><span>Drag or tap a piece to move</span></div>
+            <div class="board-footer"><span id="turn-label">White to move</span><button class="board-action-button" id="undo-move" type="button" title="Undo back to your turn">Undo move</button><button class="board-action-button" id="hint-button" type="button" title="Find Stockfish 20's best move for this position">Hint</button><button class="flip-board-button" id="flip-board" type="button" aria-label="Flip board orientation" aria-pressed="false">Flip board</button><label class="check-row"><input id="game-eval-bar" type="checkbox" checked disabled> Show evaluation bar</label><span>Drag or tap a piece to move</span></div>
             <div class="hint-message" id="hint-message" role="status" aria-live="polite" hidden></div>
             <div class="premove-status" id="premove-status" hidden aria-live="polite"><span id="premove-message"></span><button id="clear-premoves" type="button">Clear</button></div>
             <div class="game-subtabs" role="tablist" aria-label="Game panels">
@@ -116,6 +117,7 @@
               <label class="field-label" for="adaptive-color">Your color</label>
               <select id="adaptive-color"><option value="white">White</option><option value="black">Black</option><option value="random">Random</option></select>
               <label class="check-row"><input id="adaptive-premoves" type="checkbox"> Allow multiple premoves</label>
+              <label class="check-row"><input id="adaptive-eval-bar" type="checkbox" checked> Show evaluation bar</label>
             </div>
             <button class="primary-button" id="adaptive-game" disabled>Start adaptive game <span aria-hidden="true">↗</span></button>
           </div>
@@ -150,6 +152,7 @@
               <label class="field-label" for="profile-color">Your color</label>
               <select id="profile-color"><option value="white">White</option><option value="black">Black</option><option value="random">Random</option></select>
               <label class="check-row"><input id="profile-premoves" type="checkbox"> Allow multiple premoves</label>
+              <label class="check-row"><input id="profile-eval-bar" type="checkbox" checked> Show evaluation bar</label>
             </div>
             <div class="profile-actions"><button class="secondary-button" id="analyze-player">Analyze games</button><button class="primary-button" id="play-profile" disabled>Play this model <span aria-hidden="true">↗</span></button></div>
             <p class="field-help" id="profile-message" aria-live="polite">Chess.com and Lichess.org analyze all available public standard-chess games. FIDE does not provide a complete public game-history API; import a PGN containing the player name. Analysis stays in this browser.</p>

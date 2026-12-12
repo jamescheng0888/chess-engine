@@ -170,7 +170,10 @@
 
   function renderBoard() {
     const boardEl = $("board");
-    $("eval-wrap").hidden = !state.gameStarted;
+    const showEval = $(optionId("eval-bar")).checked;
+    $("eval-wrap").hidden = !state.gameStarted || !showEval;
+    $("game-eval-bar").checked = showEval;
+    $("game-eval-bar").disabled = !state.gameStarted;
     const boardStage = boardEl.parentElement;
     const topClock = state.boardFlipped ? $("player-clock") : $("bot-clock");
     const bottomClock = state.boardFlipped ? $("bot-clock") : $("player-clock");
@@ -2521,6 +2524,9 @@
     $("profile-custom-seconds").addEventListener("input", () => syncTimeControls("profile"));
     $("profile-custom-increment").addEventListener("input", () => syncTimeControls("profile"));
     for (const mode of ["standard", "adaptive", "profile"]) {
+      $(optionId("eval-bar", mode)).addEventListener("change", () => {
+        if (mode === state.gameMode) renderBoard();
+      });
       $(optionId("premoves", mode)).addEventListener("change", event => {
         if (mode !== state.gameMode) return;
         if (!event.target.checked) {
@@ -2531,6 +2537,10 @@
         renderBoard();
       });
     }
+    $("game-eval-bar").addEventListener("change", event => {
+      $(optionId("eval-bar")).checked = event.target.checked;
+      renderBoard();
+    });
     $("clear-premoves").addEventListener("click", () => {
       state.premoves = [];
       renderBoard();
