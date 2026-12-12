@@ -445,6 +445,7 @@
 
   function cancelBoardPointer(event) {
     if (!state.dragging || state.dragging.pointerId !== event.pointerId) return;
+    if (event.type === "lostpointercapture" && event.target !== $("board")) return;
     clearBoardDragPreview(state.dragging);
     state.dragging = null;
   }
