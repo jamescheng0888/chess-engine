@@ -32,8 +32,8 @@
       <path class="piece-detail" d="M50 9v18m-9-4h18M38 62h24"/>
       <path class="piece-highlight" d="M40 44c-3 6-4 12-2 18"/>`
   };
-  const pieceBase = `<path class="piece-body" d="M31 72h38l4 8H27z M22 80h56l4 10H18z"/>
-    <path class="piece-detail" d="M29 78h42M22 86h56"/>`;
+  const pieceBase = `<path class="piece-body" d="M34 68h32l8 20H26z"/>
+    <path class="piece-detail" d="M28 82h44"/>`;
   const pieceMarkup = Object.fromEntries(
     Object.entries(pieceShapes).map(([type, shape]) => [
       type,
@@ -41,7 +41,7 @@
     ])
   );
   const palettes = {
-    moss: ["#e6e9d8", "#76935f"],
+    moss: ["#eeeed2", "#779656"],
     slate: ["#d9e2e8", "#69879e"],
     rose: ["#efd8d4", "#aa7474"],
     sand: ["#f0e2c7", "#a78c62"]
@@ -432,11 +432,13 @@
     clearBoardDragPreview(drag);
     const to = boardSquareAtPoint(event.clientX, event.clientY);
     if (to && to !== drag.from) attemptUserMove(drag.from, to);
-    state.suppressClick = true;
-    state.suppressClickTimer = setTimeout(() => {
-      state.suppressClick = false;
-      state.suppressClickTimer = null;
-    }, 500);
+    if (to) {
+      state.suppressClick = true;
+      state.suppressClickTimer = setTimeout(() => {
+        state.suppressClick = false;
+        state.suppressClickTimer = null;
+      }, 500);
+    }
   }
 
   function cancelBoardPointer(event) {
@@ -508,14 +510,16 @@
   }
 
   function handleBoardClick(event) {
-    const cell = event.target.closest && event.target.closest(".square");
-    if (!cell || !$("board").contains(cell)) return;
     if (state.suppressClick && event.detail > 0) {
       event.preventDefault();
       event.stopPropagation();
       state.suppressClick = false;
+      clearTimeout(state.suppressClickTimer);
+      state.suppressClickTimer = null;
       return;
     }
+    const cell = event.target.closest && event.target.closest(".square");
+    if (!cell || !$("board").contains(cell)) return;
     onSquareTap(cell.dataset.square);
   }
 
@@ -1163,6 +1167,7 @@
     state.premoveExecuting = false;
     state.selected = null;
     state.legalTargets = [];
+    if (state.dragging) clearBoardDragPreview(state.dragging);
     state.dragging = null;
 
     let snapshot = null;
@@ -1431,6 +1436,7 @@
     state.boardFlipped = false;
     state.premoves = [];
     state.premoveExecuting = false;
+    if (state.dragging) clearBoardDragPreview(state.dragging);
     state.dragging = null;
     state.lastMove = null;
     state.selected = null;
@@ -2573,6 +2579,7 @@
     document.addEventListener("pointermove", moveBoardPointer, { passive: false });
     document.addEventListener("pointerup", endBoardPointer);
     document.addEventListener("pointercancel", cancelBoardPointer);
+    document.addEventListener("lostpointercapture", cancelBoardPointer);
     state.rating = updateStandardRating($("rating").value, true);
     updateRating($("adaptive-rating").value, "adaptive-rating-value");
     syncTimeControls("main");
