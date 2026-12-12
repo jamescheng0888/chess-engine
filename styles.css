@@ -115,18 +115,24 @@ input[type="file"] { padding: 8px; color: var(--muted); }
 .premove-order[hidden] { display: none; }
 .piece { position: relative; z-index: 3; display: grid; width: 91%; height: 91%; place-items: center; transform: scale(var(--piece-scale, 1)); cursor: grab; -webkit-user-drag: none; }
 .piece-art { display: block; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 2px 1.5px rgba(0, 0, 0, .34)); pointer-events: none; }
-.piece-body { stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
-.piece.white .piece-body { fill: #fff; stroke: #4b4b4b; }
-.piece.black .piece-body { fill: #626262; stroke: #292929; }
+.piece-body { stroke-width: 3.2; stroke-linejoin: round; stroke-linecap: round; }
+.piece.white .piece-body { fill: #fff; stroke: #202020; }
+.piece.black .piece-body { fill: #171717; stroke: #080808; }
+.piece-base-fill { stroke: none; }
+.piece.white .piece-base-fill { fill: #fff; }
+.piece.black .piece-base-fill { fill: #171717; }
+.piece-base-edge { fill: none; stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; }
+.piece.white .piece-base-edge { stroke: #202020; }
+.piece.black .piece-base-edge { stroke: #080808; }
 .piece-detail { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
-.piece.white .piece-detail { stroke: #a7a7a7; }
-.piece.black .piece-detail { stroke: #484848; }
+.piece.white .piece-detail { stroke: #6a6a6a; }
+.piece.black .piece-detail { stroke: #d3d3d3; }
 .piece-highlight { fill: none; stroke-linecap: round; stroke-width: 2.2; }
 .piece.white .piece-highlight { stroke: #fff; opacity: .8; }
-.piece.black .piece-highlight { stroke: #929292; opacity: .42; }
+.piece.black .piece-highlight { stroke: #fff; opacity: .9; }
 .piece-eye { stroke: none; }
-.piece.white .piece-eye { fill: #383838; }
-.piece.black .piece-eye { fill: #d7d7d7; }
+.piece.white .piece-eye { fill: #202020; }
+.piece.black .piece-eye { fill: #fff; }
 .premove-ghost { position: absolute; z-index: 4; inset: 5%; transform: scale(.92); opacity: .58; cursor: default; pointer-events: none; }
 .piece.type-p { --piece-scale: 1; }
 .piece.type-n { --piece-scale: 1.05; }
