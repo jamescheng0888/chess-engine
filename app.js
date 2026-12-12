@@ -2,10 +2,44 @@
   "use strict";
 
   const $ = id => document.getElementById(id);
-  const pieceSymbols = {
-    wp: "♙", wn: "♘", wb: "♗", wr: "♖", wq: "♕", wk: "♔",
-    bp: "♟", bn: "♞", bb: "♝", br: "♜", bq: "♛", bk: "♚"
+  function hasPlayableProfile() {
+    const rating = Number(state.profile && state.profile.botRating);
+    return Number.isFinite(rating) && rating > 0;
+  }
+
+  const pieceShapes = {
+    p: `<circle class="piece-body" cx="50" cy="19" r="8.5"/>
+    <path class="piece-body" d="M44 29c-2 6-7 10-11 16-5 7-7 15-8 23h50c-1-8-3-16-8-23-4-6-9-10-11-16z"/>
+    <path class="piece-detail" d="M38 46c7 4 17 4 24 0M33 64h34"/>`,
+    n: `<path class="piece-body" d="M27 69c5-10 7-19 8-28 1-10 7-18 19-25l8 13 11 5-2 12c-8 4-10 10-7 17l9 6z"/>
+      <path class="piece-detail" d="M39 35c8 4 14 9 19 15M35 64h32"/>
+      <circle class="piece-eye" cx="56" cy="30" r="2.2"/>`,
+    b: `<path class="piece-body" d="M50 10 64 22l-5 12c7 7 11 16 9 25-1 5-4 10-9 13H41c-5-3-8-8-9-13-2-9 2-18 9-25l-5-12z"/>
+      <path class="piece-detail" d="m45 17 10 10M38 62h24"/>
+      <path class="piece-highlight" d="M43 35c-5 7-7 14-6 21"/>`,
+    r: `<path class="piece-body" d="M27 16h11v10h8V16h9v10h8V16h10v22H27z M31 38h38l-4 30H35z"/>
+      <path class="piece-detail" d="M37 44v18m26-18v18M31 36h38"/>
+      <path class="piece-highlight" d="M32 20v12m7 1h8m10 0h8"/>`,
+    q: `<circle class="piece-body" cx="24" cy="20" r="5"/>
+      <circle class="piece-body" cx="37" cy="13" r="5"/>
+      <circle class="piece-body" cx="50" cy="10" r="5"/>
+      <circle class="piece-body" cx="63" cy="13" r="5"/>
+      <circle class="piece-body" cx="76" cy="20" r="5"/>
+      <path class="piece-body" d="m27 28 10 7 7-9h12l7 9 10-7-5 31c-1 6-5 10-11 12H43c-6-2-10-6-11-12z"/>
+      <path class="piece-detail" d="M38 43h24M34 62h32"/>
+      <path class="piece-highlight" d="M29 27 33 51"/>`,
+    k: `<path class="piece-body" d="M46 9h8v10h10v8H54v7c8 5 12 13 11 22-1 6-4 10-9 12H44c-5-2-8-6-9-12-1-9 3-17 11-22v-7H36v-8h10z"/>
+      <path class="piece-detail" d="M50 9v18m-9-4h18M38 62h24"/>
+      <path class="piece-highlight" d="M40 44c-3 6-4 12-2 18"/>`
   };
+  const pieceBase = `<path class="piece-body" d="M31 72h38l4 8H27z M22 80h56l4 10H18z"/>
+    <path class="piece-detail" d="M29 78h42M22 86h56"/>`;
+  const pieceMarkup = Object.fromEntries(
+    Object.entries(pieceShapes).map(([type, shape]) => [
+      type,
+      `<svg class="piece-art" viewBox="0 0 100 100" aria-hidden="true">${shape}${pieceBase}</svg>`
+    ])
+  );
   const palettes = {
     moss: ["#e6e9d8", "#76935f"],
     slate: ["#d9e2e8", "#69879e"],
@@ -16,6 +50,8 @@
   let boardOrientation = null;
   const stockfishRecoveryDelays = [1000, 3000, 7000];
   const maximumProfilePositionMoves = 12000;
+  const maximumProfileOpeningPositions = 12000;
+  const maximumProfileOpeningChoices = 8;
   const maximumProfileAccuracySamples = 1500;
   const game = new Chess();
   const state = {
@@ -24,7 +60,7 @@
     thinking: false, premoves: [], premoveExecuting: false, dragging: null,
     suppressClick: false, suppressClickTimer: null,
     clock: null, increment: 0, clockStarted: false,
-    gameMode: "standard", rating: 1200, style: "universal", profileReady: false,
+    gameMode: "standard", rating: 1200, gameRating: 1200, style: "universal",
     profile: null, profileRequestId: 0, profileAbortController: null,
     profileAccuracyAnalyzing: false, profileAnalysisWaiter: null,
     playerCaptures: 0, playerChecks: 0, playerMoveCount: 0,
@@ -56,7 +92,7 @@
     const canStart = state.stockfishReady && !state.stockfishFailed && !state.profileAccuracyAnalyzing;
     $("new-game").disabled = !canStart;
     $("adaptive-game").disabled = !canStart;
-    $("play-profile").disabled = !canStart || !state.profileReady;
+    $("play-profile").disabled = !canStart || !hasPlayableProfile();
   }
 
   function escapeHtml(text) {
@@ -77,10 +113,6 @@
 
   function premovesEnabled(mode = state.gameMode) {
     return $(optionId("premoves", mode)).checked;
-  }
-
-  function evaluationBarEnabled(mode = state.gameMode) {
-    return $(optionId("show-eval", mode)).checked;
   }
 
   function chosenColor(mode = state.gameMode) {
@@ -137,6 +169,7 @@
 
   function renderBoard() {
     const boardEl = $("board");
+    $("eval-wrap").hidden = !state.gameStarted;
     const boardStage = boardEl.parentElement;
     const topClock = state.boardFlipped ? $("player-clock") : $("bot-clock");
     const bottomClock = state.boardFlipped ? $("bot-clock") : $("player-clock");
@@ -149,6 +182,29 @@
     const ranks = orientation === "w" ? "87654321" : "12345678";
     const last = state.lastMove;
     const legalTargets = new Set(state.legalTargets.map(move => move.to));
+    const projectedPieces = new Map();
+    const boardPosition = game.board();
+    for (let rank = 0; rank < boardPosition.length; rank++) {
+      for (let file = 0; file < boardPosition[rank].length; file++) {
+        const piece = boardPosition[rank][file];
+        if (piece) projectedPieces.set(`${"abcdefgh"[file]}${8 - rank}`, piece);
+      }
+    }
+    const premoveFromSquares = new Set();
+    const premoveToPieces = new Map();
+    for (const [index, move] of state.premoves.entries()) {
+      const piece = projectedPieces.get(move.from);
+      premoveFromSquares.add(move.from);
+      premoveToPieces.set(move.to, { piece: null, order: index + 1 });
+      if (!piece) continue;
+      projectedPieces.delete(move.from);
+      projectedPieces.delete(move.to);
+      const arrivesAs = piece.type === "p" && ["1", "8"].includes(move.to[1])
+        ? { color: piece.color, type: "q" }
+        : piece;
+      projectedPieces.set(move.to, arrivesAs);
+      premoveToPieces.set(move.to, { piece: arrivesAs, order: index + 1 });
+    }
     const inCheck = game.in_check();
     const reorderSquares = boardOrientation !== orientation;
     $("flip-board").setAttribute("aria-pressed", String(state.boardFlipped));
@@ -171,12 +227,21 @@
           fileCoordinate.style.right = "3px";
           const glyph = document.createElement("span");
           glyph.draggable = false;
-          cell.append(rankCoordinate, fileCoordinate, glyph);
-          squareNodes = { cell, rankCoordinate, fileCoordinate, glyph };
+          const premoveGhost = document.createElement("span");
+          premoveGhost.className = "piece premove-ghost";
+          premoveGhost.draggable = false;
+          premoveGhost.hidden = true;
+          premoveGhost.setAttribute("aria-hidden", "true");
+          const premoveOrder = document.createElement("span");
+          premoveOrder.className = "premove-order";
+          premoveOrder.hidden = true;
+          premoveOrder.setAttribute("aria-hidden", "true");
+          cell.append(rankCoordinate, fileCoordinate, glyph, premoveGhost, premoveOrder);
+          squareNodes = { cell, rankCoordinate, fileCoordinate, glyph, premoveGhost, premoveOrder };
           boardSquares.set(square, squareNodes);
         }
 
-        const { cell, rankCoordinate, fileCoordinate, glyph } = squareNodes;
+        const { cell, rankCoordinate, fileCoordinate, glyph, premoveGhost, premoveOrder } = squareNodes;
         const classes = ["square", squareColor(square)];
         if (state.selected === square) classes.push("selected");
         if (legalTargets.has(square)) {
@@ -184,13 +249,19 @@
           if (piece) classes.push("capture");
         }
         if (last && (last.from === square || last.to === square)) classes.push("last-move");
+        if (premoveFromSquares.has(square)) classes.push("premove-from");
+        if (premoveToPieces.has(square)) classes.push("premove-to");
         if (state.hintMove && state.hintMove.from === square) classes.push("hint-from");
         if (state.hintMove && state.hintMove.to === square) classes.push("hint-to");
         if (piece && piece.type === "k" && piece.color === game.turn() && inCheck) classes.push("check");
         const className = classes.join(" ");
         if (cell.className !== className) cell.className = className;
 
-        const label = piece ? `${piece.color === "w" ? "White" : "Black"} ${piece.type} on ${square}` : square;
+        const queuedMove = premoveToPieces.get(square);
+        const label = [
+          piece ? `${piece.color === "w" ? "White" : "Black"} ${piece.type} on ${square}` : square,
+          queuedMove ? `premove ${queuedMove.order} destination` : ""
+        ].filter(Boolean).join(", ");
         if (cell.getAttribute("aria-label") !== label) cell.setAttribute("aria-label", label);
         const showRank = (orientation === "w" && file === "a") || (orientation === "b" && file === "h");
         rankCoordinate.hidden = !showRank;
@@ -200,18 +271,77 @@
         if (fileCoordinate.textContent !== file) fileCoordinate.textContent = file;
         glyph.hidden = !piece;
         if (piece) {
+          const key = piece.color + piece.type;
           const glyphClass = `piece type-${piece.type} ${piece.color === "w" ? "white" : "black"}`;
           if (glyph.className !== glyphClass) glyph.className = glyphClass;
-          const symbol = pieceSymbols[piece.color + piece.type];
-          if (glyph.textContent !== symbol) glyph.textContent = symbol;
+          if (glyph.dataset.piece !== key) {
+            glyph.innerHTML = pieceMarkup[piece.type];
+            glyph.dataset.piece = key;
+          }
+        }
+        const ghostPiece = queuedMove && queuedMove.piece;
+        premoveGhost.hidden = !ghostPiece;
+        if (ghostPiece) {
+          const key = ghostPiece.color + ghostPiece.type;
+          const ghostClass = `piece premove-ghost type-${ghostPiece.type} ${ghostPiece.color === "w" ? "white" : "black"}`;
+          if (premoveGhost.className !== ghostClass) premoveGhost.className = ghostClass;
+          if (premoveGhost.dataset.piece !== key) {
+            premoveGhost.innerHTML = pieceMarkup[ghostPiece.type];
+            premoveGhost.dataset.piece = key;
+          }
+        }
+        premoveOrder.hidden = !queuedMove;
+        if (queuedMove && premoveOrder.textContent !== String(queuedMove.order)) {
+          premoveOrder.textContent = String(queuedMove.order);
         }
         if (reorderSquares) boardEl.appendChild(cell);
       }
     }
+    renderPremoveArrows(boardEl, files, ranks);
     boardOrientation = orientation;
     updateSummary();
     updateEval();
     renderPremoveStatus();
+  }
+
+  function renderPremoveArrows(boardEl, files, ranks) {
+    const namespace = "http://www.w3.org/2000/svg";
+    let overlay = boardEl.querySelector(".premove-overlay");
+    if (!overlay) {
+      overlay = document.createElementNS(namespace, "svg");
+      overlay.setAttribute("class", "premove-overlay");
+      overlay.setAttribute("viewBox", "0 0 8 8");
+      overlay.setAttribute("preserveAspectRatio", "none");
+      overlay.setAttribute("aria-hidden", "true");
+      boardEl.appendChild(overlay);
+    }
+    overlay.innerHTML = `<defs>
+      <marker id="premove-arrowhead" markerWidth="0.32" markerHeight="0.32" refX="5" refY="3" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 6 6">
+        <path d="M0 0 6 3 0 6z" fill="#d64c4c"/>
+      </marker>
+    </defs>`;
+    for (const move of state.premoves) {
+      const fromX = files.indexOf(move.from[0]) + 0.5;
+      const fromY = ranks.indexOf(move.from[1]) + 0.5;
+      const toX = files.indexOf(move.to[0]) + 0.5;
+      const toY = ranks.indexOf(move.to[1]) + 0.5;
+      if (fromX < 0.5 || fromY < 0.5 || toX < 0.5 || toY < 0.5) continue;
+      const deltaX = toX - fromX;
+      const deltaY = toY - fromY;
+      const distance = Math.hypot(deltaX, deltaY);
+      if (!distance) continue;
+      const inset = Math.min(0.35, distance * 0.28);
+      const unitX = deltaX / distance;
+      const unitY = deltaY / distance;
+      const arrow = document.createElementNS(namespace, "line");
+      arrow.setAttribute("class", "premove-arrow");
+      arrow.setAttribute("x1", String(fromX + unitX * inset));
+      arrow.setAttribute("y1", String(fromY + unitY * inset));
+      arrow.setAttribute("x2", String(toX - unitX * inset));
+      arrow.setAttribute("y2", String(toY - unitY * inset));
+      arrow.setAttribute("marker-end", "url(#premove-arrowhead)");
+      overlay.appendChild(arrow);
+    }
   }
 
   function boardSquareAtPoint(x, y) {
@@ -245,9 +375,53 @@
     if (!drag.moved && distance >= 7) {
       drag.moved = true;
       const source = $("board").querySelector(`[data-square="${drag.from}"]`);
-      if (source) source.classList.add("drag-source");
+      const pieceElement = source && source.querySelector(".piece");
+      const piece = game.get(drag.from);
+      if (source && pieceElement && piece) {
+        const rect = pieceElement.getBoundingClientRect();
+        drag.offsetX = drag.startX - rect.left;
+        drag.offsetY = drag.startY - rect.top;
+        drag.ghost = document.createElement("div");
+        drag.ghost.className = "drag-ghost";
+        drag.ghost.setAttribute("aria-hidden", "true");
+        drag.ghost.style.width = `${rect.width}px`;
+        drag.ghost.style.height = `${rect.height}px`;
+        drag.ghost.innerHTML = `<span class="piece type-${piece.type} ${piece.color === "w" ? "white" : "black"}">${pieceMarkup[piece.type]}</span>`;
+        document.body.appendChild(drag.ghost);
+        source.classList.add("drag-source");
+        const board = $("board");
+        if (board.setPointerCapture) board.setPointerCapture(drag.pointerId);
+      }
     }
-    if (drag.moved && event.cancelable) event.preventDefault();
+    if (drag.moved) {
+      if (drag.ghost) {
+        drag.ghost.style.left = `${event.clientX - drag.offsetX}px`;
+        drag.ghost.style.top = `${event.clientY - drag.offsetY}px`;
+      }
+      const targetSquare = boardSquareAtPoint(event.clientX, event.clientY);
+      if (targetSquare !== drag.hoverSquare) {
+        if (drag.hoverSquare) {
+          const previousTarget = $("board").querySelector(`[data-square="${drag.hoverSquare}"]`);
+          if (previousTarget) previousTarget.classList.remove("drag-target");
+        }
+        drag.hoverSquare = targetSquare;
+        if (targetSquare) {
+          const target = $("board").querySelector(`[data-square="${targetSquare}"]`);
+          if (target) target.classList.add("drag-target");
+        }
+      }
+      if (event.cancelable) event.preventDefault();
+    }
+  }
+
+  function clearBoardDragPreview(drag) {
+    const source = $("board").querySelector(`[data-square="${drag.from}"]`);
+    if (source) source.classList.remove("drag-source");
+    if (drag.hoverSquare) {
+      const target = $("board").querySelector(`[data-square="${drag.hoverSquare}"]`);
+      if (target) target.classList.remove("drag-target");
+    }
+    if (drag.ghost) drag.ghost.remove();
   }
 
   function endBoardPointer(event) {
@@ -255,8 +429,7 @@
     if (!drag || drag.pointerId !== event.pointerId) return;
     state.dragging = null;
     if (!drag.moved) return;
-    const source = $("board").querySelector(`[data-square="${drag.from}"]`);
-    if (source) source.classList.remove("drag-source");
+    clearBoardDragPreview(drag);
     const to = boardSquareAtPoint(event.clientX, event.clientY);
     if (to && to !== drag.from) attemptUserMove(drag.from, to);
     state.suppressClick = true;
@@ -268,8 +441,7 @@
 
   function cancelBoardPointer(event) {
     if (!state.dragging || state.dragging.pointerId !== event.pointerId) return;
-    const source = $("board").querySelector(`[data-square="${state.dragging.from}"]`);
-    if (source) source.classList.remove("drag-source");
+    clearBoardDragPreview(state.dragging);
     state.dragging = null;
   }
 
@@ -478,6 +650,7 @@
     const searchId = state.activeSearchId;
     state.premoveExecuting = true;
     renderPremoveStatus();
+    renderBoard();
     updateUndoButton();
     setTimeout(() => {
       if (searchId !== state.activeSearchId) {
@@ -526,7 +699,7 @@
     try {
       state.stockfishLoading = true;
       engineStatus("Loading Stockfish and 132 MB NNUE");
-      const worker = new Worker("stockfish-worker.js?v=11", { type: "module" });
+      const worker = new Worker("stockfish-worker.js?v=13", { type: "module" });
       state.stockfishWorker = worker;
       armStockfishLoadWatchdog(worker);
       worker.onmessage = event => {
@@ -874,7 +1047,7 @@
 
   function startPositionAnalysis() {
     if (!state.gameStarted || state.gameOver || state.thinking || !isPlayersTurn() ||
-        state.premoves.length || !evaluationBarEnabled() ||
+        state.premoves.length ||
         !state.stockfishReady || !state.stockfishWorker || state.activeSearchRequest) return;
     if (state.engineEvaluation && state.engineEvaluation.fen === game.fen()) return;
 
@@ -899,6 +1072,17 @@
     }
   }
 
+  function profileForSearch(features, fen) {
+    const key = fenPositionKey(fen);
+    const positionMoves = features.positionMoves && features.positionMoves[key];
+    const openingMoves = features.openingMoves && features.openingMoves[key];
+    return {
+      ...features,
+      openingMoves: openingMoves ? { [key]: openingMoves } : {},
+      positionMoves: positionMoves ? { [key]: positionMoves } : {}
+    };
+  }
+
   function scheduleBotMove() {
     if (state.gameOver || !state.gameStarted) return;
     if (!state.stockfishReady || !state.stockfishWorker || state.stockfishFailed) {
@@ -912,7 +1096,7 @@
     status("Thinking…", true);
     renderBoard();
     const adaptive = state.gameMode === "adaptive";
-    const searchRating = adaptive ? adaptiveSearchRating() : state.rating;
+    const searchRating = adaptive ? adaptiveSearchRating() : state.gameRating;
     const legalMoves = game.moves({ verbose: true });
     const request = {
       searchId: ++state.activeSearchId,
@@ -924,7 +1108,9 @@
       mode: state.gameMode,
       adaptiveProgress: adaptive ? adaptiveProgress() : 0,
       adaptiveProfile: adaptive ? adaptiveProfileForSearch() : null,
-      profile: state.gameMode === "profile" && state.profile ? state.profile.features : null,
+      profile: state.gameMode === "profile" && state.profile
+        ? profileForSearch(state.profile.features, game.fen())
+        : null,
       timeMs: searchTimeMs(searchRating)
     };
     state.activeSearchRequest = request;
@@ -1199,11 +1385,11 @@
     if (sourceRating > 0) {
       const reportedRating = Math.max(400, Math.min(3600, Math.round(sourceRating / 100) * 100));
       const playerRating = calibratedAppRating(sourceRating);
-      const botRating = Math.min(3600, playerRating + 100);
+      const botRating = playerRating;
       state.profile.botRating = botRating;
       $("profile-rating").textContent = String(botRating);
       $("profile-rating-note").textContent =
-        `Average rating from ${state.profile.pgnRatingCount} tagged games: ${reportedRating} → app scale ${playerRating}. The bot is automatically set to ${botRating} (+${botRating - playerRating}); strength is not editable.`;
+        `Average rating from ${state.profile.pgnRatingCount} tagged games: ${reportedRating} → app scale ${playerRating}. The bot uses this fixed rating for the whole match; its move choices adapt to the position and your repertoire.`;
       return botRating;
     }
     state.profile.botRating = null;
@@ -1219,7 +1405,7 @@
       return;
     }
     if (!state.stockfishReady || state.stockfishFailed ||
-        (mode === "profile" && (!state.profileReady || !state.profile || !state.profile.botRating))) {
+        (mode === "profile" && !hasPlayableProfile())) {
       status("Wait for Stockfish to finish loading before starting");
       return;
     }
@@ -1261,6 +1447,7 @@
         : updateStandardRating($("rating").value);
     const maximumRating = 3600;
     state.rating = Math.max(400, Math.min(maximumRating, Math.round(state.rating / 100) * 100));
+    state.gameRating = state.rating;
     state.adaptiveStartingRating = state.rating;
     state.adaptiveEstimatedRating = state.rating;
     state.adaptiveExpectedScore = null;
@@ -1272,12 +1459,11 @@
     state.clockStarted = false;
     state.lastClockTick = Date.now();
     initializeStockfishWorker();
-    $("eval-wrap").hidden = !evaluationBarEnabled(mode);
     $("opponent-name").textContent = mode === "profile" && state.profile ? `${state.profile.name} model` : mode === "adaptive" ? "Adaptive opponent" : "Quiet Square";
     const styleText = state.style.charAt(0).toUpperCase() + state.style.slice(1);
     $("opponent-detail").textContent = mode === "adaptive"
       ? `Adaptive · ${styleText}`
-      : `Rated ${state.rating} · ${styleText}`;
+      : `Rated ${state.gameRating} · ${styleText}`;
     status("Ready to play");
     renderAll();
     updateAdaptiveInsight();
@@ -1465,7 +1651,8 @@
     return {
       moves: 0, captures: 0, checks: 0, centralMoves: 0, castles: 0, kingMoves: 0,
       pawnMoves: 0, promotions: 0, developmentMoves: 0, tacticalMoves: 0,
-      sacrifices: 0, gambits: 0
+      sacrifices: 0, gambits: 0, forwardMoves: 0,
+      pieceMoves: { p: 0, n: 0, b: 0, r: 0, q: 0, k: 0 }
     };
   }
 
@@ -1484,7 +1671,11 @@
       developmentRate: counts.developmentMoves / total,
       tacticalRate: tacticalMoves / total,
       sacrificeRate: counts.sacrifices / total,
-      gambitRate: counts.gambits / total
+      gambitRate: counts.gambits / total,
+      forwardRate: counts.forwardMoves / total,
+      pieceMoveRates: Object.fromEntries(
+        Object.entries(counts.pieceMoves).map(([piece, moves]) => [piece, moves / total])
+      )
     };
   }
 
@@ -1503,6 +1694,7 @@
       endgame: emptyProfileCounts()
     };
     const positionMoveCounts = new Map();
+    const openingMoveCounts = new Map();
     const openingStats = { w: Object.create(null), b: Object.create(null) };
     const accuracySamples = [];
     const centralSquares = new Set(["d4", "e4", "d5", "e5"]);
@@ -1571,16 +1763,27 @@
               if (gambitOffer) target.gambits++;
             }
             const position = fenPositionKey(replay.fen());
-            if (positionMoveCounts.has(position) || positionMoveCounts.size < maximumProfilePositionMoves) {
-              if (!positionMoveCounts.has(position)) {
-                positionMoveCounts.set(position, { phase, moves: new Map() });
+            const moveCounts = phase === "opening" ? openingMoveCounts : positionMoveCounts;
+            const positionLimit = phase === "opening"
+              ? maximumProfileOpeningPositions
+              : maximumProfilePositionMoves;
+            if (moveCounts.has(position) || moveCounts.size < positionLimit) {
+              if (!moveCounts.has(position)) {
+                moveCounts.set(position, new Map());
               }
-              const moves = positionMoveCounts.get(position).moves;
+              const moves = moveCounts.get(position);
               const uci = `${move.from}${move.to}${move.promotion || ""}`;
               moves.set(uci, (moves.get(uci) || 0) + 1);
             }
+            const isForwardMove = move.color === "w"
+              ? Number(move.to[1]) > Number(move.from[1])
+              : Number(move.to[1]) < Number(move.from[1]);
             accuracySample = { phase, color: playerColor, beforeFen: replay.fen() };
             phaseSamples[phase].push(accuracySample);
+            for (const target of [counts, totalCounts]) {
+              if (isForwardMove) target.forwardMoves++;
+              target.pieceMoves[move.piece]++;
+            }
           }
           replay.move({ from: move.from, to: move.to, promotion: move.promotion });
           if (accuracySample) accuracySample.afterFen = replay.fen();
@@ -1600,17 +1803,16 @@
       throw new Error(`No readable games matching "${name}" were found. Check the name or import a PGN that contains it in the White/Black tags.`);
     }
 
-    const openingMoves = Object.create(null);
-    const positionMoves = Object.create(null);
-    for (const [position, record] of positionMoveCounts) {
-      const choices = Array.from(record.moves, ([move, count]) => ({ move, count }))
+    const moveChoices = (counts, choiceLimit) => Object.fromEntries(
+      Array.from(counts, ([position, moves]) => [
+        position,
+        Array.from(moves, ([move, count]) => ({ move, count }))
         .sort((a, b) => b.count - a.count)
-        .slice(0, 3);
-      positionMoves[position] = choices;
-      if (record.phase === "opening" && choices[0] && choices[0].count >= 2) {
-        openingMoves[position] = choices;
-      }
-    }
+        .slice(0, choiceLimit)
+      ])
+    );
+    const openingMoves = moveChoices(openingMoveCounts, maximumProfileOpeningChoices);
+    const positionMoves = moveChoices(positionMoveCounts, 3);
 
     const features = {
       ...profileRates(totalCounts),
@@ -1639,7 +1841,8 @@
       const moves = left.moves + right.moves;
       const rateKeys = [
         "captureRate", "checkRate", "centralRate", "castleRate", "kingMoveRate",
-        "pawnRate", "promotionRate", "developmentRate", "tacticalRate", "sacrificeRate", "gambitRate"
+        "pawnRate", "promotionRate", "developmentRate", "tacticalRate", "sacrificeRate",
+        "gambitRate", "forwardRate"
       ];
       const merged = { moves };
       for (const key of rateKeys) {
@@ -1647,12 +1850,23 @@
           ? ((left[key] * left.moves) + (right[key] * right.moves)) / moves
           : 0;
       }
+      const leftPieceRates = left.pieceMoveRates || {};
+      const rightPieceRates = right.pieceMoveRates || {};
+      merged.pieceMoveRates = Object.fromEntries(
+        ["p", "n", "b", "r", "q", "k"].map(piece => [
+          piece,
+          moves
+            ? ((Number(leftPieceRates[piece]) || 0) * left.moves +
+              (Number(rightPieceRates[piece]) || 0) * right.moves) / moves
+            : 0
+        ])
+      );
       return merged;
     };
     const openingCounts = new Map();
     for (const profile of [current, incoming]) {
       for (const [position, choices] of Object.entries(profile.features.openingMoves || {})) {
-        if (!openingCounts.has(position) && openingCounts.size >= maximumProfilePositionMoves) continue;
+        if (!openingCounts.has(position) && openingCounts.size >= maximumProfileOpeningPositions) continue;
         if (!openingCounts.has(position)) openingCounts.set(position, new Map());
         const counts = openingCounts.get(position);
         for (const choice of choices) counts.set(choice.move, (counts.get(choice.move) || 0) + choice.count);
@@ -1661,7 +1875,8 @@
     const openingMoves = {};
     for (const [position, counts] of openingCounts) {
       openingMoves[position] = Array.from(counts, ([move, count]) => ({ move, count }))
-        .sort((a, b) => b.count - a.count);
+        .sort((a, b) => b.count - a.count)
+        .slice(0, maximumProfileOpeningChoices);
     }
     const positionMoveCounts = new Map();
     for (const profile of [current, incoming]) {
@@ -2163,7 +2378,6 @@
       `Development moves ${Math.round(profile.features.developmentRate * 100)}% · sacrifices ${Math.round(profile.features.sacrificeRate * 100)}% · inferred style ${profile.style}. Gambits count opening pawns offered and captured without an immediate recapture.`;
     $("profile-style").value = profile.style;
     updateProfileRatingForClock();
-    state.profileReady = Boolean(profile.botRating);
     const historyDescription = profile.historyComplete
       ? `Analyzed ${profile.games} readable games across ${profile.name}'s available public standard-chess history.`
       : profile.archiveFailures
@@ -2186,7 +2400,6 @@
   function beginProfileRequest(controller) {
     state.profileAbortController = controller;
     state.profile = null;
-    state.profileReady = false;
     $("profile-results").hidden = true;
     $("analyze-player").disabled = false;
     $("analyze-player").textContent = "Cancel analysis";
@@ -2276,7 +2489,6 @@
       state.profileAbortController = null;
     }
     state.profile = null;
-    state.profileReady = false;
     $("analyze-player").disabled = false;
     $("analyze-player").textContent = "Analyze games";
     updateGameStartButtons();
@@ -2294,7 +2506,7 @@
     document.querySelectorAll(".subtab").forEach(tab => tab.addEventListener("click", () => setSubPanel(tab.dataset.subpanel)));
     document.querySelectorAll(".palette").forEach(button => button.addEventListener("click", () => applyPalette(button.dataset.palette)));
     $("rating").addEventListener("input", event => {
-      state.rating = updateStandardRating(event.target.value, true);
+      state.rating = updateStandardRating(event.target.value, !state.gameStarted || state.gameOver);
     });
     $("adaptive-rating").addEventListener("input", event => updateRating(event.target.value, "adaptive-rating-value"));
     $("time-control").addEventListener("change", () => syncTimeControls("main"));
@@ -2313,25 +2525,6 @@
         }
         renderBoard();
       });
-      $(optionId("show-eval", mode)).addEventListener("change", event => {
-        if (mode !== state.gameMode) return;
-        $("eval-wrap").hidden = !event.target.checked;
-        if (event.target.checked) {
-          startPositionAnalysis();
-          return;
-        }
-        const request = state.activeSearchRequest;
-        if (request && request.analysis) {
-          clearSearchWatchdog();
-          if (state.stockfishWorker) {
-            state.stockfishWorker.postMessage({ type: "stop", searchId: request.searchId });
-          }
-          state.activeSearchId++;
-          state.stockfishSearchId = null;
-          state.activeSearchRequest = null;
-          state.activeSearchEngine = null;
-        }
-      });
     }
     $("clear-premoves").addEventListener("click", () => {
       state.premoves = [];
@@ -2346,6 +2539,7 @@
       renderBoard();
     });
     $("style").addEventListener("change", event => {
+      if (state.gameStarted && !state.gameOver) return;
       state.style = event.target.value;
       $("opponent-detail").textContent = `Rated ${state.rating} · ${event.target.options[event.target.selectedIndex].text.split(" —")[0]}`;
     });
@@ -2369,7 +2563,7 @@
     $("platform").addEventListener("change", invalidateProfile);
     $("player-name").addEventListener("input", invalidateProfile);
     $("play-profile").addEventListener("click", () => {
-      if (!state.profileReady) return;
+      if (!hasPlayableProfile()) return;
       state.gameMode = "profile";
       setMainPanel("panel-play");
       startGame("profile");

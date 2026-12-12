@@ -179,12 +179,15 @@ async function configureSearch(request) {
     request.profile.positionMoves && request.profile.positionMoves[openingKey] ||
     request.profile.openingMoves && request.profile.openingMoves[openingKey]
   );
-  const maximumLines = Math.max(1, Math.min(5, (request.legalMoves || []).length || 1));
+  const maximumLines = Math.max(1, Math.min(8, (request.legalMoves || []).length || 1));
+  const profileMultiPv = request.mode === "profile" && profileMoves && rating < 3600
+    ? Math.max(3, Math.min(maximumLines, profileMoves.length))
+    : 1;
   const multiPv = rating === 3600
     ? 1
     : Math.min(
       maximumLines,
-      Math.max(ratingMultiPv, request.mode === "adaptive" ? 2 : 1, request.style === "universal" ? 1 : 2, profileMoves && rating < 3600 ? 3 : 1)
+      Math.max(ratingMultiPv, request.mode === "adaptive" ? 2 : 1, request.style === "universal" ? 1 : 2, profileMultiPv)
     );
   const options = [
     ["Threads", threads],
@@ -309,6 +312,12 @@ function profileMoveBias(move, uci, search, phase) {
   if (move.piece === "k") bias += (Number(features.kingMoveRate) || 0) * 30;
   if (move.piece === "p") bias += (Number(features.pawnRate) || 0) * 20;
   if (move.promotion) bias += (Number(features.promotionRate) || 0) * 100;
+  const pieceMoveRate = Number(features.pieceMoveRates && features.pieceMoveRates[move.piece]) || 0;
+  bias += pieceMoveRate * 35;
+  const isForwardMove = move.color === "w"
+    ? Number(move.to[1]) > Number(move.from[1])
+    : Number(move.to[1]) < Number(move.from[1]);
+  if (isForwardMove) bias += (Number(features.forwardRate) || 0) * 30;
   if (phase === "opening" && ["n", "b"].includes(move.piece) &&
       move.from[1] === (move.color === "w" ? "1" : "8")) {
     bias += (Number(features.developmentRate) || 0) * 100;
@@ -325,9 +334,19 @@ function profileMoveBias(move, uci, search, phase) {
     if (choice) {
       const total = choices.reduce((sum, entry) => sum + (Number(entry.count) || 0), 0);
       const positionScale = phase === "opening" ? 1.1 : 1;
-      repertoireBias = Math.min(300, 100 + choice.count * 40) *
-        (choice.count / Math.max(1, total)) * positionScale;
+      const moveShare = Number(choice.count) / Math.max(1, total);
+      repertoireBias = Math.min(300, 70 + 180 * Math.sqrt(moveShare)) * positionScale;
     }
+  }
+  if (isMirrorProfile) {
+    const tacticalRate = Math.max(0, Math.min(1, Number(features.tacticalRate) || 0));
+    const isForcingMove = Boolean(
+      move.captured || move.promotion || /[+#]/.test(move.san || "")
+    );
+    if (isForcingMove) bias += 4 + tacticalRate * 8;
+    if (phase !== "opening" && isForwardMove) bias += 3;
+    if (phase === "endgame" && move.piece === "k" &&
+        ["d4", "e4", "d5", "e5"].includes(move.to)) bias += 5;
   }
   const preference = (bias * strengthScale + repertoireBias) * confidence;
   const profileBiasLimit = rating >= 3000
@@ -399,9 +418,28 @@ function chooseMove(search, fallbackMove) {
     return { ...candidate, adjustedScore: score };
   });
 
-  const maximumLoss = search.mode === "profile"
-    ? Math.min(moveLossLimit(rating), 25)
-    : moveLossLimit(rating);
+  if (search.mode === "profile") {
+    const strengthBaseline = scoredCandidates.find((candidate) => candidate.move === fallbackMove);
+    if (!engineMove || !strengthBaseline) {
+      return {
+        move: engineMove || candidates[0].legalMove,
+        evaluation: strengthBaseline ? strengthBaseline.score : null
+      };
+    }
+    const improvementWindow = Math.max(6, Math.min(18, Math.round(moveLossLimit(rating) * 0.35)));
+    const levelMatchedCandidates = scoredCandidates.filter(
+      (candidate) =>
+        candidate.score >= strengthBaseline.score &&
+        candidate.score - strengthBaseline.score <= improvementWindow
+    );
+    const choices = levelMatchedCandidates.length ? levelMatchedCandidates : [strengthBaseline];
+    const choice = choices.reduce(
+      (best, candidate) => candidate.adjustedScore > best.adjustedScore ? candidate : best
+    );
+    return { move: choice.legalMove, evaluation: choice.score };
+  }
+
+  const maximumLoss = moveLossLimit(rating);
   if (search.mode === "adaptive") {
     const fallbackCandidate = scoredCandidates.find((candidate) => candidate.move === fallbackMove);
     if (fallbackCandidate) {
