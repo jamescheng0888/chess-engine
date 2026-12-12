@@ -10,8 +10,7 @@
   const pieceShapes = {
     p: `<path class="piece-body" d="M43 39c-1 5-4 9-8 12-5 4-8 8-9 13h48c-1-5-4-9-9-13-4-3-7-7-8-12-4 3-10 3-14 0z"/>
       <circle class="piece-body" cx="50" cy="18.5" r="9.5"/>
-      <path class="piece-body" d="M43 27c-1 3-4 5-8 6l-4 3 3 7 8 1 3-5q5 3 10 0l3 5 8-1 3-7-4-3c-4-1-7-3-8-6-4 3-10 3-14 0z"/>
-      <path class="piece-detail" d="M42 42q8 4 16 0"/>`,
+      <path class="piece-body" d="M43 27c-1 3-4 5-8 6l-4 3 3 6 8 1 4-4q4 3 8 0l4 4 8-1 3-6-4-3c-4-1-7-3-8-6-4 3-10 3-14 0z"/>`,
     n: `<path class="piece-body" d="M25 64c5-8 10-14 11-22 1-5-2-9-1-14 1-8 7-14 16-19l8-5 4 14c9 3 15 9 17 17l-7 7-8-2c-4 6-3 13 3 18l7 6z"/>
       <path class="piece-detail" d="M38 49c7-5 12-12 15-22m-8 31c6-3 13-3 19 0"/>
       <path class="piece-highlight" d="M40 39c4-7 9-12 15-16"/>
