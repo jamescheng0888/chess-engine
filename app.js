@@ -9,28 +9,29 @@
 
   const pieceShapes = {
     p: `<circle class="piece-body" cx="50" cy="19" r="8.5"/>
-      <path class="piece-body" d="M44 29c-2 6-7 10-11 16-5 7-7 15-8 23h50c-1-8-3-16-8-23-4-6-9-10-11-16z"/>
-      <path class="piece-detail" d="M38 46c7 4 17 4 24 0M33 64h34"/>`,
-    n: `<path class="piece-body" d="M27 69c5-10 7-19 8-28 1-10 7-18 19-25l8 13 11 5-2 12c-8 4-10 10-7 17l9 6z"/>
-      <path class="piece-detail" d="M39 35c8 4 14 9 19 15M35 64h32"/>
-      <circle class="piece-eye" cx="56" cy="30" r="2.2"/>`,
-    b: `<path class="piece-body" d="M50 10 64 22l-5 12c7 7 11 16 9 25-1 5-4 10-9 13H41c-5-3-8-8-9-13-2-9 2-18 9-25l-5-12z"/>
-      <path class="piece-detail" d="m45 17 10 10M38 62h24"/>
-      <path class="piece-highlight" d="M43 35c-5 7-7 14-6 21"/>`,
-    r: `<path class="piece-body" d="M27 16h11v10h8V16h9v10h8V16h10v22H27z M31 38h38l-4 30H35z"/>
-      <path class="piece-detail" d="M37 44v18m26-18v18M31 36h38"/>
-      <path class="piece-highlight" d="M32 20v12m7 1h8m10 0h8"/>`,
+      <path class="piece-body" d="M43 29c-1 6-5 10-10 15-6 6-8 13-8 20h50c0-7-2-14-8-20-5-5-9-9-10-15z"/>
+      <path class="piece-detail" d="M39 46c6 4 16 4 22 0M35 57h30"/>`,
+    n: `<path class="piece-body" d="M25 64c5-8 10-14 11-22 1-5-2-9-1-14 1-8 7-14 16-19l8-5 4 14c9 3 15 9 17 17l-7 7-8-2c-4 6-3 13 3 18l7 6z"/>
+      <path class="piece-detail" d="M38 49c7-5 12-12 15-22m-8 31c6-3 13-3 19 0"/>
+      <path class="piece-highlight" d="M40 39c4-7 9-12 15-16"/>
+      <circle class="piece-eye" cx="66" cy="34" r="2.5"/>`,
+    b: `<path class="piece-body" d="M50 9c7 9 14 14 12 23 8 6 12 16 9 25-2 5-7 7-14 7H43c-7 0-12-2-14-7-3-9 1-19 9-25-2-9 5-14 12-23z"/>
+      <path class="piece-detail" d="m43 19 15 17M37 55c7 3 19 3 26 0"/>
+      <path class="piece-highlight" d="M44 38c-4 5-6 10-5 16"/>`,
+    r: `<path class="piece-body" d="M23 13h13v11h7V13h14v11h7V13h13v21H23z M29 34h42l-5 30H34z"/>
+      <path class="piece-detail" d="M37 41v17m13-17v17m13-17v17M29 34h42"/>
+      <path class="piece-highlight" d="M28 17v12m11 1h8m10 0h8"/>`,
     q: `<circle class="piece-body" cx="24" cy="20" r="5"/>
       <circle class="piece-body" cx="37" cy="13" r="5"/>
       <circle class="piece-body" cx="50" cy="10" r="5"/>
       <circle class="piece-body" cx="63" cy="13" r="5"/>
       <circle class="piece-body" cx="76" cy="20" r="5"/>
-      <path class="piece-body" d="m27 28 10 7 7-9h12l7 9 10-7-5 31c-1 6-5 10-11 12H43c-6-2-10-6-11-12z"/>
-      <path class="piece-detail" d="M38 43h24M34 62h32"/>
-      <path class="piece-highlight" d="M29 27 33 51"/>`,
-    k: `<path class="piece-body" d="M46 9h8v10h10v8H54v7c8 5 12 13 11 22-1 6-4 10-9 12H44c-5-2-8-6-9-12-1-9 3-17 11-22v-7H36v-8h10z"/>
-      <path class="piece-detail" d="M50 9v18m-9-4h18M38 62h24"/>
-      <path class="piece-highlight" d="M40 44c-3 6-4 12-2 18"/>`
+      <path class="piece-body" d="m25 28 12 8 7-10h12l7 10 12-8-5 29c-1 5-5 7-10 7H40c-5 0-9-2-10-7z"/>
+      <path class="piece-detail" d="M38 43h24M35 56h30"/>
+      <path class="piece-highlight" d="M29 29 34 48"/>`,
+    k: `<path class="piece-body" d="M46 8h8v10h10v8H54v7c9 5 14 14 14 22 0 4-2 7-5 9H37c-3-2-5-5-5-9 0-8 5-17 14-22v-7H36v-8h10z"/>
+      <path class="piece-detail" d="M50 8v18m-9-4h18M40 55c6 3 14 3 20 0"/>
+      <path class="piece-highlight" d="M40 39c-3 5-4 10-3 15"/>`
   };
   const pieceBase = `<path class="piece-base-fill" d="M25 64h50l7 24H18z"/>
     <path class="piece-base-edge" d="M25 64 18 88h64l-7-24"/>`;
