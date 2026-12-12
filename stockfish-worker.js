@@ -180,8 +180,8 @@ async function configureSearch(request) {
     request.profile.openingMoves && request.profile.openingMoves[openingKey]
   );
   const maximumLines = Math.max(1, Math.min(8, (request.legalMoves || []).length || 1));
-  const profileMultiPv = request.mode === "profile" && profileMoves && rating < 3600
-    ? Math.max(3, Math.min(maximumLines, profileMoves.length))
+  const profileMultiPv = request.mode === "profile" && rating < 3600
+    ? Math.min(maximumLines, profileMoves && profileMoves.length ? 8 : 4)
     : 1;
   const multiPv = rating === 3600
     ? 1
@@ -385,7 +385,7 @@ function chooseMove(search, fallbackMove) {
   const engineLine = candidates.find((candidate) => candidate.move === fallbackMove);
   if (engineMove && (
     drawMoves.has(fallbackMove) ||
-    (engineLine && Math.abs(engineLine.score) <= 50)
+    (search.mode !== "profile" && engineLine && Math.abs(engineLine.score) <= 50)
   )) {
     return { move: engineMove, evaluation: engineLine ? engineLine.score : null };
   }

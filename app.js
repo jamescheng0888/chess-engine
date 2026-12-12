@@ -706,7 +706,7 @@
     try {
       state.stockfishLoading = true;
       engineStatus("Loading Stockfish and 132 MB NNUE");
-      const worker = new Worker("stockfish-worker.js?v=13", { type: "module" });
+      const worker = new Worker("stockfish-worker.js?v=14", { type: "module" });
       state.stockfishWorker = worker;
       armStockfishLoadWatchdog(worker);
       worker.onmessage = event => {
@@ -1613,12 +1613,66 @@
   function pgnOpeningName(pgn, history) {
     const opening = pgnTag(pgn, "Opening").trim();
     if (opening) return opening;
+    const ecoUrl = pgnTag(pgn, "ECOUrl").trim();
+    if (ecoUrl) {
+      try {
+        const url = new URL(ecoUrl);
+        if (["chess.com", "www.chess.com"].includes(url.hostname) && url.pathname.startsWith("/openings/")) {
+          const slug = url.pathname.slice("/openings/".length).split("/")[0];
+          const name = decodeURIComponent(slug).replace(/[-_]+/g, " ").trim();
+          if (name) return name;
+        }
+      } catch (error) {
+        console.warn("Could not read the opening name from the PGN ECOUrl.", error);
+      }
+    }
+    const lines = [
+      ["e4 e5 Nf3 Nc6 Bb5", "Ruy Lopez"],
+      ["e4 e5 Nf3 Nc6 Bc4", "Italian Game"],
+      ["e4 e5 Nf3 Nc6 d4", "Scotch Game"],
+      ["e4 e5 Nf3 Nf6", "Petrov Defence"],
+      ["e4 e5 f4", "King's Gambit"],
+      ["e4 c5", "Sicilian Defence"],
+      ["e4 e6", "French Defence"],
+      ["e4 c6", "Caro-Kann Defence"],
+      ["e4 d5", "Scandinavian Defence"],
+      ["e4 Nf6", "Alekhine Defence"],
+      ["e4 d6", "Pirc Defence"],
+      ["d4 d5 c4", "Queen's Gambit"],
+      ["d4 Nf6 c4 e6 Nc3 Bb4", "Nimzo-Indian Defence"],
+      ["d4 Nf6 c4 g6", "King's Indian Defence"],
+      ["d4 Nf6 c4 e6", "Indian Defence"],
+      ["d4 f5", "Dutch Defence"],
+      ["c4 e5", "English Opening: Reversed Sicilian"],
+      ["c4", "English Opening"],
+      ["Nf3", "Reti Opening"],
+      ["e4 e5", "Open Game"],
+      ["d4 d5", "Queen's Pawn Game"]
+    ];
+    const moves = history.map(move => move.san.replace(/[+#?!]+$/g, "")).join(" ");
+    const matched = lines.find(([sequence]) => moves === sequence || moves.startsWith(`${sequence} `));
+    if (matched) return matched[1];
     const eco = pgnTag(pgn, "ECO").trim();
     if (eco) return `ECO ${eco}`;
-    const moves = history.slice(0, 4).map((move, index) =>
+    const initialMoves = history.slice(0, 4).map((move, index) =>
       `${index % 2 === 0 ? `${Math.floor(index / 2) + 1}. ` : ""}${move.san}`
     );
-    return moves.length ? moves.join(" ") : "Unclassified opening";
+    return initialMoves.length ? initialMoves.join(" ") : "Unclassified opening";
+  }
+
+  function endgameName(position) {
+    const pieces = [];
+    for (const row of position.board()) {
+      for (const piece of row) if (piece && piece.type !== "k") pieces.push(piece.type);
+    }
+    const major = new Set(pieces.filter(piece => piece !== "p"));
+    if (!major.size) return "King and pawn endgame";
+    if (major.size === 1) {
+      const piece = [...major][0];
+      return { q: "Queen endgame", r: "Rook endgame", b: "Bishop endgame", n: "Knight endgame" }[piece];
+    }
+    if ([...major].every(piece => piece === "b" || piece === "n")) return "Mixed minor-piece endgame";
+    return "Mixed-piece endgame";
   }
 
   function pgnResultPoints(result, playerColor) {
@@ -1705,6 +1759,7 @@
     const positionMoveCounts = new Map();
     const openingMoveCounts = new Map();
     const openingStats = { w: Object.create(null), b: Object.create(null) };
+    const endgameStats = { w: Object.create(null), b: Object.create(null) };
     const accuracySamples = [];
     const centralSquares = new Set(["d4", "e4", "d5", "e5"]);
 
@@ -1739,10 +1794,12 @@
         }
 
         const replay = new Chess();
+        let endgame = null;
         const phaseSamples = { opening: [], middlegame: [], endgame: [] };
         for (let ply = 0; ply < history.length; ply++) {
           const move = history[ply];
           const phase = pgnGamePhase(replay, ply);
+          if (phase === "endgame" && !endgame) endgame = endgameName(replay);
           let accuracySample = null;
           if (move.color === playerColor) {
             const counts = phaseCounts[phase];
@@ -1802,6 +1859,12 @@
           if (samples.length) {
             accuracySamples.push(samples[Math.floor((samples.length - 1) / 2)]);
           }
+          if (endgame && points !== null) {
+            const stats = endgameStats[playerColor][endgame] ||
+              (endgameStats[playerColor][endgame] = { games: 0, points: 0 });
+            stats.games++;
+            stats.points += points;
+          }
         }
       } catch (error) {
         unreadableGames++;
@@ -1837,7 +1900,7 @@
       name, games, avgCaptures, avgChecks, style: inferredProfileStyle(features), features,
       avgGambits: totalCounts.gambits / games,
       overallRating: pgnRatingCount ? pgnRatingTotal / pgnRatingCount : null, pgnRatingCount, unreadableGames,
-      openingStats, accuracySamples,
+      openingStats, endgameStats, accuracySamples,
       source: options.source || "PGN"
     };
   }
@@ -1908,6 +1971,7 @@
     }
     const games = current.games + incoming.games;
     const openingStats = { w: Object.create(null), b: Object.create(null) };
+    const endgameStats = { w: Object.create(null), b: Object.create(null) };
     const accuracySamples = current.accuracySamples || [];
     accuracySamples.push(...(incoming.accuracySamples || []));
     for (const profile of [current, incoming]) {
@@ -1915,6 +1979,12 @@
         for (const [opening, stats] of Object.entries(profile.openingStats && profile.openingStats[color] || {})) {
           const merged = openingStats[color][opening] ||
             (openingStats[color][opening] = { games: 0, points: 0 });
+          merged.games += stats.games;
+          merged.points += stats.points;
+        }
+        for (const [endgame, stats] of Object.entries(profile.endgameStats && profile.endgameStats[color] || {})) {
+          const merged = endgameStats[color][endgame] ||
+            (endgameStats[color][endgame] = { games: 0, points: 0 });
           merged.games += stats.games;
           merged.points += stats.points;
         }
@@ -1944,7 +2014,7 @@
         : null,
       pgnRatingCount,
       unreadableGames: current.unreadableGames + incoming.unreadableGames,
-      openingStats,
+      openingStats, endgameStats,
       accuracySamples
     };
   }
@@ -2183,7 +2253,7 @@
     return selected;
   }
 
-  function evaluateProfilePosition(fen, signal, evaluationCache) {
+  function evaluateProfilePosition(fen, signal, evaluationCache, timeMs = 100) {
     if (signal.aborted) return Promise.reject(new Error("Profile analysis cancelled."));
     const cacheKey = String(fen).split(/\s+/).slice(0, 5).join(" ");
     const cachedEvaluation = evaluationCache.get(cacheKey);
@@ -2210,7 +2280,7 @@
       style: "universal",
       mode: "standard",
       analysis: true,
-      timeMs: 50
+      timeMs
     };
 
     return new Promise((resolve, reject) => {
@@ -2252,8 +2322,12 @@
         handleStockfishFailure(error.message || "Could not start profile position analysis.");
       }
     }).then((evaluation) => {
-      evaluationCache.set(cacheKey, evaluation);
-      return evaluation;
+      if (Number.isFinite(evaluation.whiteScoreCp)) {
+        evaluationCache.set(cacheKey, evaluation);
+        return evaluation;
+      }
+      if (timeMs < 800) return evaluateProfilePosition(fen, signal, evaluationCache, timeMs * 4);
+      throw new Error("Stockfish returned no position score after repeated searches.");
     });
   }
 
@@ -2295,6 +2369,9 @@
         overall: { score: 0, count: 0 }
       };
       const evaluationCache = new Map();
+      profile.accuracy = Object.fromEntries(
+        Object.keys(totals).map(phase => [phase, { score: null, count: 0 }])
+      );
       for (let index = 0; index < samples.length; index++) {
         if (signal.aborted) throw new Error("Profile analysis cancelled.");
         const sample = samples[index];
@@ -2311,6 +2388,10 @@
           totals[sample.phase].count++;
           totals.overall.score += accuracy;
           totals.overall.count++;
+          for (const phase of [sample.phase, "overall"]) {
+            const result = totals[phase];
+            profile.accuracy[phase] = { score: result.score / result.count, count: result.count };
+          }
         }
         if (index % 8 === 0 || index === samples.length - 1) {
           $("profile-message").textContent =
@@ -2374,14 +2455,19 @@
     for (const phase of ["opening", "middlegame", "endgame"]) {
       const result = profile.accuracy && profile.accuracy[phase];
       $(`profile-${phase}-accuracy`).textContent =
-        result && result.score !== null ? `${result.score.toFixed(0)}%` : "N/A";
+        result && result.score !== null ? `${result.score.toFixed(0)}%` : "Unavailable";
       $(`profile-${phase}-accuracy`).title =
-        result && result.count ? `${result.count} representative move samples` : "No samples available";
+        result && result.count ? `${result.count} representative move samples` :
+          profile.accuracyError ? `Analysis incomplete: ${profile.accuracyError}` : "No player moves sampled in this phase";
     }
     $("profile-best-white").textContent = openingLeader(profile.openingStats && profile.openingStats.w);
     $("profile-worst-white").textContent = openingLeader(profile.openingStats && profile.openingStats.w, true);
     $("profile-best-black").textContent = openingLeader(profile.openingStats && profile.openingStats.b);
     $("profile-worst-black").textContent = openingLeader(profile.openingStats && profile.openingStats.b, true);
+    $("profile-best-endgame-white").textContent = openingLeader(profile.endgameStats && profile.endgameStats.w);
+    $("profile-worst-endgame-white").textContent = openingLeader(profile.endgameStats && profile.endgameStats.w, true);
+    $("profile-best-endgame-black").textContent = openingLeader(profile.endgameStats && profile.endgameStats.b);
+    $("profile-worst-endgame-black").textContent = openingLeader(profile.endgameStats && profile.endgameStats.b, true);
     $("profile-breakdown").textContent =
       `Phase move samples — opening ${profile.features.phases.opening.moves}, middlegame ${profile.features.phases.middlegame.moves}, endgame ${profile.features.phases.endgame.moves}. ` +
       `Development moves ${Math.round(profile.features.developmentRate * 100)}% · sacrifices ${Math.round(profile.features.sacrificeRate * 100)}% · inferred style ${profile.style}. Gambits count opening pawns offered and captured without an immediate recapture.`;
