@@ -8,42 +8,37 @@
   }
 
   const pieceShapes = {
-    p: `<path class="piece-body" d="M43 37c-1 6-4 9-8 12-4 4-5 9-6 15h42c-1-6-2-11-6-15-4-3-7-6-8-12q-7 4-14 0z"/>
-      <circle class="piece-body" cx="50" cy="18.5" r="9.5"/>
-      <path class="piece-body" d="M43 27c-1 3-4 5-8 6l-4 3 3 6 8 1 4-4q4 3 8 0l4 4 8-1 3-6-4-3c-4-1-7-3-8-6q-7 4-14 0z"/>`,
-    n: `<path class="piece-body" d="M24 64c2-9 6-15 11-20-2-5-2-10 0-15 3-8 10-14 19-16l2-6 9 3-2 6c6 2 10 6 13 11l6-1 3 8-6 2c1 4 0 8-3 11l5 2-1 6c-3 4-2 9 2 13l5 6z"/>
-      <path class="piece-detail" d="M33 33q4 3 2 8M41 29q4 2 3 7M49 26q4 2 4 6"/>
-      <path class="piece-highlight" d="M32 44c5-6 11-10 18-13"/>
-      <circle class="piece-eye" cx="54" cy="31" r="2.3"/>`,
-    b: `<circle class="piece-body" cx="50" cy="13" r="4.5"/>
-      <path class="piece-body" d="M50 20c6 7 12 13 10 22 7 6 10 15 7 23-2 5-7 7-13 7H46c-6 0-11-2-13-7-3-8 0-17 7-23-2-9 4-15 10-22z"/>
-      <path class="piece-detail" d="m41 31 18 14M37 62h26"/>
-      <path class="piece-highlight" d="M45 37c-3 5-4 10-2 15"/>`,
-    r: `<path class="piece-body" d="M26 13h11v9h8v-9h12v9h8v-9h11v19H26z M30 32h40l-4 28H34z"/>
-      <path class="piece-detail" d="M36 39v14m14-14v14M30 32h40"/>`,
-    q: `<circle class="piece-body" cx="23" cy="24" r="6"/>
-      <circle class="piece-body" cx="38" cy="14" r="6"/>
-      <circle class="piece-body" cx="50" cy="10" r="6"/>
-      <circle class="piece-body" cx="62" cy="14" r="6"/>
-      <circle class="piece-body" cx="77" cy="24" r="6"/>
-      <path class="piece-body" d="M26 31h48l3 9c1 5-2 9-6 9H29c-4 0-7-4-6-9z"/>
-      <path class="piece-body" d="M30 49h40l-5 17c-1 4-4 7-8 7H43c-4 0-7-3-8-7z"/>
-      <path class="piece-detail" d="M32 40h36"/>`,
-    k: `<circle class="piece-body" cx="50" cy="8" r="4"/>
-      <path class="piece-body" d="M50 12v9m-6-4h12"/>
-      <path class="piece-body" d="M38 21h24l4 10c1 4-1 8-5 8H39c-4 0-6-4-5-8z"/>
-      <path class="piece-body" d="M40 39c8 5 14 13 14 21 0 4-2 7-5 9H37c-3-2-5-5-5-9 0-8 6-16 14-21z"/>
-      <path class="piece-detail" d="M40 39h20M38 51h24"/>
-      <path class="piece-highlight" d="M40 43c-3 5-4 10-3 15"/>`
+    p: `<path class="piece-body" d="M42 47c-1 10-5 15-12 20-5 4-7 9-7 16h54c0-7-2-12-7-16-7-5-11-10-12-20z"/>
+      <path class="piece-shade" d="M52 48h6c1 10 5 15 12 20 4 3 6 8 6 14h-8c0-6-2-9-6-12-7-5-10-12-10-22z"/>
+      <circle class="piece-body" cx="50" cy="28" r="13"/>
+      <path class="piece-body" d="M42 38q8 4 16 0l7 5-2 7H37l-2-7z"/>`,
+    n: `<path class="piece-body" d="M28 75c3-10 8-17 16-23l-1-7-10 7-7 1-9-7 10-14 6-12 8-3 4-8 7 8c14 2 23 10 27 21 4 11 2 24-3 37z"/>
+      <path class="piece-shade" d="M56 19c13 4 20 12 22 23 2 11 0 22-4 32H62c7-13 9-27 4-39-2-6-6-11-10-16z"/>
+      <path class="piece-detail" d="M32 45q8-1 13-7"/>
+      <circle class="piece-eye" cx="42" cy="29" r="2.5"/>`,
+    b: `<path class="piece-body" d="M40 74c-9-5-14-14-13-24 1-11 8-22 18-31l10 1c10 9 17 20 18 30 1 10-4 19-13 24z"/>
+      <path class="piece-shade" d="M59 27c10 10 14 19 13 27-1 8-5 14-12 19h-9c11-10 14-26 8-46z"/>
+      <path class="piece-detail" d="M45 29l12 15"/>
+      <circle class="piece-body" cx="50" cy="17" r="7"/>`,
+    r: `<path class="piece-body" d="M34 36h32l5 38H29z"/>
+      <path class="piece-shade" d="M55 38h11l5 35h-9z"/>
+      <path class="piece-body" d="M25 14h12v9h8v-9h10v9h8v-9h12l-3 21q-22 6-44 0z"/>`,
+    q: `<path class="piece-body" d="M25 32l13 15 3-24 9 22 9-22 3 24 13-15-9 42H34z"/>
+      <path class="piece-shade" d="M62 50l13-18-9 42h-9z"/>
+      <circle class="piece-body" cx="25" cy="30" r="6"/>
+      <circle class="piece-body" cx="41" cy="20" r="6"/>
+      <circle class="piece-body" cx="59" cy="20" r="6"/>
+      <circle class="piece-body" cx="75" cy="30" r="6"/>`,
+    k: `<path class="piece-body" d="M45 11h10v9h9v9h-9v12H45V29h-9v-9h9z"/>
+      <path class="piece-body" d="M36 74C27 65 21 58 21 48c0-9 7-15 16-15 5 0 9 2 13 6 4-4 8-6 13-6 9 0 16 6 16 15 0 10-6 17-15 26z"/>
+      <path class="piece-shade" d="M63 35c9 0 15 5 15 13 0 9-6 16-15 25h-9c10-11 16-20 13-29-1-4-2-7-4-9z"/>
+      <path class="piece-detail" d="M50 39v21"/>`
   };
-  const pieceBase = `<path class="piece-base-fill" d="M25 64h50l7 24H18z"/>
-    <path class="piece-base-edge" d="M25 64 18 88h64l-7-24"/>`;
-  const pawnBase = `<path class="piece-base-fill" d="M29 64h42l11 24H18z"/>
-    <path class="piece-base-edge" d="M29 64 18 88h64L71 64"/>`;
+  const pieceBase = `<path class="piece-body" d="M27 72h46c6 0 9 3 9 9v5H18v-5c0-6 3-9 9-9z"/>`;
   const pieceMarkup = Object.fromEntries(
     Object.entries(pieceShapes).map(([type, shape]) => [
       type,
-      `<svg class="piece-art" viewBox="0 0 100 100" aria-hidden="true">${shape}${type === "p" ? pawnBase : pieceBase}</svg>`
+      `<svg class="piece-art" viewBox="0 0 100 100" aria-hidden="true">${shape}${type === "p" ? "" : pieceBase}</svg>`
     ])
   );
   const palettes = {
@@ -226,11 +221,9 @@
           cell.dataset.square = square;
           cell.setAttribute("role", "gridcell");
           const rankCoordinate = document.createElement("span");
-          rankCoordinate.className = "coord";
+          rankCoordinate.className = "coord coord-rank";
           const fileCoordinate = document.createElement("span");
-          fileCoordinate.className = "coord";
-          fileCoordinate.style.left = "auto";
-          fileCoordinate.style.right = "3px";
+          fileCoordinate.className = "coord coord-file";
           const glyph = document.createElement("span");
           glyph.draggable = false;
           const premoveGhost = document.createElement("span");
