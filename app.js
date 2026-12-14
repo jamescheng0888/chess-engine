@@ -359,8 +359,9 @@
     const cell = event.target.closest && event.target.closest(".square");
     if (!cell || !$("board").contains(cell)) return;
     const from = cell.dataset.square;
-    const piece = game.get(from);
-    if (!piece || piece.color !== state.playerColor || (!isPlayersTurn() && !canQueuePremove())) return;
+    const projection = !isPlayersTurn() && canQueuePremove() ? premoveProjection() : null;
+    const piece = (projection || game).get(from);
+    if (!piece || piece.color !== state.playerColor || (!isPlayersTurn() && !projection)) return;
     state.dragging = {
       pointerId: event.pointerId,
       from,
@@ -378,7 +379,7 @@
       drag.moved = true;
       const source = $("board").querySelector(`[data-square="${drag.from}"]`);
       const pieceElement = source && source.querySelector(".piece");
-      const piece = game.get(drag.from);
+      const piece = (canQueuePremove() && premoveProjection() || game).get(drag.from);
       if (source && pieceElement && piece) {
         const rect = pieceElement.getBoundingClientRect();
         drag.offsetX = drag.startX - rect.left;
@@ -527,17 +528,15 @@
   }
 
   function selectSquare(square) {
-    const piece = game.get(square);
+    const projection = canQueuePremove() ? premoveProjection() : null;
+    const piece = (projection || game).get(square);
     if (!piece || piece.color !== state.playerColor) {
       state.selected = null;
       state.legalTargets = [];
     } else {
       state.selected = square;
-      if (canQueuePremove()) {
-        const fen = game.fen().split(/\s+/);
-        fen[1] = state.playerColor;
-        const premovePosition = new Chess(fen.join(" "));
-        state.legalTargets = premovePosition.moves({ square, verbose: true });
+      if (projection) {
+        state.legalTargets = projection.moves({ square, verbose: true });
       } else {
         state.legalTargets = game.moves({ square, verbose: true });
       }
@@ -547,7 +546,8 @@
 
   function onSquareTap(square) {
     if (canQueuePremove()) {
-      const piece = game.get(square);
+      const projection = premoveProjection();
+      const piece = projection && projection.get(square);
       if (piece && piece.color === state.playerColor) {
         if (state.selected === square) {
           state.selected = null;
@@ -585,6 +585,7 @@
   }
 
   function attemptUserMove(from, to, queueOnIllegal = true, isPremove = false) {
+    if (!isPremove && queueOnIllegal && canQueuePremove()) return queuePremove(from, to);
     const candidate = game.moves({ square: from, verbose: true }).find(move => move.to === to);
     if (!candidate) {
       if (queueOnIllegal && canQueuePremove()) queuePremove(from, to);
@@ -632,8 +633,37 @@
     };
   }
 
+  function premoveProjection(extra = null) {
+    const parts = game.fen().split(/\s+/);
+    parts[1] = state.playerColor;
+    parts[3] = "-";
+    const chess = new Chess(parts.join(" "));
+    for (const queued of extra ? [...state.premoves, extra] : state.premoves) {
+      const piece = chess.get(queued.from);
+      const promotion = piece && piece.type === "p" && ["1", "8"].includes(queued.to[1]) ? "q" : undefined;
+      if (!chess.move({ from: queued.from, to: queued.to, ...(promotion ? { promotion } : {}) })) return null;
+      const next = chess.fen().split(/\s+/);
+      next[1] = state.playerColor;
+      next[3] = "-";
+      if (!chess.load(next.join(" "))) return null;
+    }
+    return chess;
+  }
+
+  function cancelAllPremoves(message) {
+    state.premoves = [];
+    state.selected = null;
+    state.legalTargets = [];
+    if (message) status(message);
+    renderBoard();
+  }
+
   function queuePremove(from, to) {
     if (!canQueuePremove()) return false;
+    if (!premoveProjection({ from, to })) {
+      cancelAllPremoves("Invalid premove - all premoves cancelled");
+      return false;
+    }
     state.premoves.push({ from, to });
     status(`Premove queued (${state.premoves.length})`);
     state.selected = null;
@@ -667,7 +697,8 @@
       if (!attemptUserMove(next.from, next.to, false, true)) {
         state.premoveExecuting = false;
         state.lastClockTick = Date.now();
-        status(`Premove ${next.from}-${next.to} was no longer legal`);
+        state.premoves = [];
+        status(`Premove ${next.from}-${next.to} was no longer legal - all premoves cancelled`);
         renderBoard();
         updateUndoButton();
         startPositionAnalysis();
