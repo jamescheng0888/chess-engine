@@ -10,9 +10,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=18">
+  <link rel="stylesheet" href="styles.css?v=19">
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
-  <script defer src="app.js?v=43"></script>
+  <script defer src="app.js?v=44"></script>
 </head>
 <body>
   <div class="shell">
@@ -138,7 +138,7 @@
               <div><label class="field-label" for="profile-style">Bot variation</label><select id="profile-style"><option value="universal">Universal</option><option value="defensive">Defensive</option><option value="tactical">Tactical</option><option value="positional">Positional</option></select></div>
               <div><span class="field-label">Bot strength · automatic</span><output class="profile-rating-output" id="profile-rating">—</output></div>
             </div>
-            <p class="field-help profile-rating-note" id="profile-rating-note">The mirror rating matches the analyzed player's average Elo after app-scale calibration. It stays fixed for the whole match and cannot be selected manually.</p>
+            <p class="field-help profile-rating-note" id="profile-rating-note">The mirror rating is set 100 points above the analyzed player's app-scale rating, up to 3600. It stays fixed for the whole match and cannot be selected manually.</p>
             <div class="profile-clock">
               <div><label class="field-label" for="profile-time-control">Game time</label><select id="profile-time-control"><option value="60">1 min</option><option value="180">3 min</option><option value="300">5 min</option><option value="600" selected>10 min</option><option value="180+2">3 + 2</option><option value="1800">30 min</option><option value="3600">1 hour</option><option value="custom">Custom</option><option value="none">No clock</option></select></div>
               <div class="custom-time" id="profile-custom-time" hidden>

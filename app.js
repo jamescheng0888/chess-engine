@@ -58,7 +58,7 @@
   const state = {
     playerColor: "w", boardFlipped: false, selected: null, legalTargets: [], lastMove: null,
     hintMove: null, hintError: "", hintSearchId: null, pendingHintSearch: null,
-    thinking: false, premoves: [], premoveExecuting: false, dragging: null,
+    thinking: false, premoves: [], premoveExecuting: false, dragging: null, pendingPromotion: null,
     suppressClick: false, suppressClickTimer: null,
     clock: null, increment: 0, clockStarted: false,
     gameMode: "standard", rating: 1200, gameRating: 1200, style: "universal",
@@ -204,7 +204,7 @@
       projectedPieces.delete(move.from);
       projectedPieces.delete(move.to);
       const arrivesAs = piece.type === "p" && ["1", "8"].includes(move.to[1])
-        ? { color: piece.color, type: "q" }
+        ? { color: piece.color, type: move.promotion || "q" }
         : piece;
       projectedPieces.set(move.to, arrivesAs);
       premoveToPieces.set(move.to, { piece: arrivesAs, order: index + 1 });
@@ -300,6 +300,7 @@
       }
     }
     renderPremoveArrows(boardEl, files, ranks);
+    renderPromotionPicker(boardEl, files, ranks);
     boardOrientation = orientation;
     updateSummary();
     updateEval();
@@ -352,10 +353,69 @@
     return cell && $("board").contains(cell) ? cell.dataset.square : null;
   }
 
+  function showPromotionPicker(from, to, premove) {
+    state.pendingPromotion = { from, to, premove };
+    state.selected = null;
+    state.legalTargets = [];
+    renderBoard();
+    const firstOption = $("board").querySelector(".promotion-picker button");
+    if (firstOption) firstOption.focus();
+  }
+
+  function closePromotionPicker() {
+    state.pendingPromotion = null;
+    const picker = $("board").querySelector(".promotion-picker");
+    if (picker) picker.remove();
+  }
+
+  function renderPromotionPicker(board, files, ranks) {
+    const pending = state.pendingPromotion;
+    if (!pending) {
+      const oldPicker = board.querySelector(".promotion-picker");
+      if (oldPicker) oldPicker.remove();
+      return;
+    }
+    let picker = board.querySelector(".promotion-picker");
+    if (!picker) {
+      picker = document.createElement("div");
+      picker.className = "promotion-picker";
+      picker.setAttribute("role", "group");
+      picker.setAttribute("aria-label", "Choose promotion piece");
+      for (const [type, name] of [["q", "Queen"], ["r", "Rook"], ["b", "Bishop"], ["n", "Knight"]]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.setAttribute("aria-label", `Promote to ${name}`);
+        button.innerHTML = `<span class="piece ${state.playerColor === "w" ? "white" : "black"}">${pieceMarkup[type]}</span>`;
+        button.addEventListener("click", event => {
+          event.stopPropagation();
+          const choice = state.pendingPromotion;
+          if (!choice) return;
+          closePromotionPicker();
+          if (choice.premove) queuePremove(choice.from, choice.to, type);
+          else attemptUserMove(choice.from, choice.to, false, false, type);
+        });
+        picker.appendChild(button);
+      }
+      picker.addEventListener("keydown", event => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        closePromotionPicker();
+        renderBoard();
+        const source = boardSquares.get(pending.from);
+        if (source) source.cell.focus();
+      });
+      board.appendChild(picker);
+    }
+    const row = ranks.indexOf(pending.to[1]);
+    picker.style.left = `${files.indexOf(pending.to[0]) * 12.5}%`;
+    picker.style.top = `${(row < 4 ? row : row - 3) * 12.5}%`;
+    picker.classList.toggle("promotion-picker-up", row >= 4);
+  }
+
   function beginBoardPointer(event) {
     state.suppressClick = false;
     clearTimeout(state.suppressClickTimer);
-    if (event.button !== 0 || state.dragging) return;
+    if (event.button !== 0 || state.dragging || state.pendingPromotion) return;
     const cell = event.target.closest && event.target.closest(".square");
     if (!cell || !$("board").contains(cell)) return;
     const from = cell.dataset.square;
@@ -545,6 +605,7 @@
   }
 
   function onSquareTap(square) {
+    if (state.pendingPromotion) return;
     if (canQueuePremove()) {
       const projection = premoveProjection();
       const piece = projection && projection.get(square);
@@ -584,9 +645,10 @@
     attemptUserMove(state.selected, square);
   }
 
-  function attemptUserMove(from, to, queueOnIllegal = true, isPremove = false) {
-    if (!isPremove && queueOnIllegal && canQueuePremove()) return queuePremove(from, to);
-    const candidate = game.moves({ square: from, verbose: true }).find(move => move.to === to);
+  function attemptUserMove(from, to, queueOnIllegal = true, isPremove = false, promotionChoice = null) {
+    if (!isPremove && queueOnIllegal && canQueuePremove()) return queuePremove(from, to, promotionChoice);
+    const candidate = game.moves({ square: from, verbose: true }).find(move =>
+      move.to === to && (!promotionChoice || move.promotion === promotionChoice));
     if (!candidate) {
       if (queueOnIllegal && canQueuePremove()) queuePremove(from, to);
       else {
@@ -596,15 +658,11 @@
       }
       return false;
     }
-    let promotion = candidate.promotion;
-    if (promotion) {
-      if (!isPremove) {
-        const choice = window.prompt("Promote to queen, rook, bishop, or knight? (q/r/b/n)", "q");
-        if (choice === null) return false;
-        promotion = choice.trim().toLowerCase();
-        if (!["q", "r", "b", "n"].includes(promotion)) promotion = "q";
-      }
+    if (candidate.promotion && !promotionChoice && !isPremove) {
+      showPromotionPicker(from, to, false);
+      return true;
     }
+    const promotion = promotionChoice || candidate.promotion;
     const undoSnapshot = createUndoSnapshot(game.turn(), isPremove);
     const move = game.move({ from, to, ...(promotion ? { promotion } : {}) });
     if (!move) return false;
@@ -640,7 +698,8 @@
     const chess = new Chess(parts.join(" "));
     for (const queued of extra ? [...state.premoves, extra] : state.premoves) {
       const piece = chess.get(queued.from);
-      const promotion = piece && piece.type === "p" && ["1", "8"].includes(queued.to[1]) ? "q" : undefined;
+      const promotion = piece && piece.type === "p" && ["1", "8"].includes(queued.to[1])
+        ? queued.promotion || "q" : undefined;
       if (!chess.move({ from: queued.from, to: queued.to, ...(promotion ? { promotion } : {}) })) return null;
       const next = chess.fen().split(/\s+/);
       next[1] = state.playerColor;
@@ -658,13 +717,24 @@
     renderBoard();
   }
 
-  function queuePremove(from, to) {
+  function queuePremove(from, to, promotion = null) {
     if (!canQueuePremove()) return false;
-    if (!premoveProjection({ from, to })) {
+    const projection = premoveProjection();
+    const piece = projection && projection.get(from);
+    if (piece && piece.type === "p" && ["1", "8"].includes(to[1]) && !promotion) {
+      if (!premoveProjection({ from, to, promotion: "q" })) {
+        cancelAllPremoves("Invalid premove - all premoves cancelled");
+        return false;
+      }
+      showPromotionPicker(from, to, true);
+      return true;
+    }
+    const queued = { from, to, ...(promotion ? { promotion } : {}) };
+    if (!premoveProjection(queued)) {
       cancelAllPremoves("Invalid premove - all premoves cancelled");
       return false;
     }
-    state.premoves.push({ from, to });
+    state.premoves.push(queued);
     status(`Premove queued (${state.premoves.length})`);
     state.selected = null;
     state.legalTargets = [];
@@ -694,7 +764,7 @@
         state.premoveExecuting = false;
         return;
       }
-      if (!attemptUserMove(next.from, next.to, false, true)) {
+      if (!attemptUserMove(next.from, next.to, false, true, next.promotion || null)) {
         state.premoveExecuting = false;
         state.lastClockTick = Date.now();
         state.premoves = [];
@@ -737,7 +807,7 @@
     try {
       state.stockfishLoading = true;
       engineStatus("Loading Stockfish and 132 MB NNUE");
-      const worker = new Worker("stockfish-worker.js?v=14", { type: "module" });
+      const worker = new Worker("stockfish-worker.js?v=15", { type: "module" });
       state.stockfishWorker = worker;
       armStockfishLoadWatchdog(worker);
       worker.onmessage = event => {
@@ -855,6 +925,7 @@
   }
 
   function handleStockfishFailure(message) {
+    closePromotionPicker();
     const failureMessage = String(message || "The worker stopped without reporting an error.");
     const visibleFailureMessage = failureMessage.length > 100
       ? `${failureMessage.slice(0, 97)}…`
@@ -919,6 +990,8 @@
 
   function applyBotMove(data) {
     clearSearchWatchdog();
+    const cancelledPromotion = Boolean(state.pendingPromotion && state.pendingPromotion.premove);
+    if (cancelledPromotion) closePromotionPicker();
     const undoSnapshot = createUndoSnapshot(game.turn());
     const move = data && data.move ? game.move(data.move) : null;
     if (!move) {
@@ -938,7 +1011,7 @@
       renderAll();
       return;
     }
-    status("Your turn");
+    status(cancelledPromotion ? "Your turn · unfinished promotion premove cancelled" : "Your turn");
     renderAll();
     if (state.gameMode === "adaptive") updateAdaptiveInsight();
     if (finishIfOver()) return;
@@ -1182,6 +1255,7 @@
 
   function undoMove() {
     if (!state.gameStarted || !game.history().length) return;
+    closePromotionPicker();
     const wasEnginePaused = state.enginePaused;
     clearSearchWatchdog();
     if (state.stockfishWorker && state.stockfishSearchId !== null) {
@@ -1365,6 +1439,7 @@
     state.lastClockTick = now;
     if (state.clock[active] <= 0) {
       clearSearchWatchdog();
+      closePromotionPicker();
       state.clock[active] = 0;
       state.gameOver = true;
       state.thinking = false;
@@ -1424,11 +1499,11 @@
     if (sourceRating > 0) {
       const reportedRating = Math.max(400, Math.min(3600, Math.round(sourceRating / 100) * 100));
       const playerRating = calibratedAppRating(sourceRating);
-      const botRating = playerRating;
+      const botRating = Math.min(3600, playerRating + 100);
       state.profile.botRating = botRating;
       $("profile-rating").textContent = String(botRating);
       $("profile-rating-note").textContent =
-        `Average rating from ${state.profile.pgnRatingCount} tagged games: ${reportedRating} → app scale ${playerRating}. The bot uses this fixed rating for the whole match; its move choices adapt to the position and your repertoire.`;
+        `Average rating from ${state.profile.pgnRatingCount} tagged games: ${reportedRating} → app scale ${playerRating}. The bot is set 100 points higher (${botRating}), capped at 3600, for the whole match.`;
       return botRating;
     }
     state.profile.botRating = null;
@@ -1449,6 +1524,7 @@
       return;
     }
     clearSearchWatchdog();
+    closePromotionPicker();
     if (state.stockfishWorker && state.stockfishSearchId !== null) {
       state.stockfishWorker.postMessage({ type: "stop", searchId: state.stockfishSearchId });
     }
