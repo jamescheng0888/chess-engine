@@ -807,7 +807,7 @@
     try {
       state.stockfishLoading = true;
       engineStatus("Loading Stockfish and 132 MB NNUE");
-      const worker = new Worker("stockfish-worker.js?v=15", { type: "module" });
+      const worker = new Worker("stockfish-worker.js?v=16", { type: "module" });
       state.stockfishWorker = worker;
       armStockfishLoadWatchdog(worker);
       worker.onmessage = event => {
@@ -1222,7 +1222,7 @@
       profile: state.gameMode === "profile" && state.profile
         ? profileForSearch(state.profile.features, game.fen())
         : null,
-      timeMs: searchTimeMs(searchRating)
+      timeMs: state.gameMode === "profile" ? 1950 : searchTimeMs(searchRating)
     };
     state.activeSearchRequest = request;
     sendStockfishSearch(request);
@@ -1498,12 +1498,11 @@
     const sourceRating = Number(state.profile.overallRating);
     if (sourceRating > 0) {
       const reportedRating = Math.max(400, Math.min(3600, Math.round(sourceRating / 100) * 100));
-      const playerRating = calibratedAppRating(sourceRating);
-      const botRating = Math.min(3600, playerRating + 100);
+      const botRating = Math.min(3600, reportedRating + 100);
       state.profile.botRating = botRating;
       $("profile-rating").textContent = String(botRating);
       $("profile-rating-note").textContent =
-        `Average rating from ${state.profile.pgnRatingCount} tagged games: ${reportedRating} → app scale ${playerRating}. The bot is set 100 points higher (${botRating}), capped at 3600, for the whole match.`;
+        `Average rating from ${state.profile.pgnRatingCount} tagged games: ${reportedRating} (rounded). Mirror target: ${botRating} (+100, capped at 3600). Tactical safeguards favor strong continuations, but actual strength is not calibrated.`;
       return botRating;
     }
     state.profile.botRating = null;
@@ -1579,7 +1578,7 @@
     const styleText = state.style.charAt(0).toUpperCase() + state.style.slice(1);
     $("opponent-detail").textContent = mode === "adaptive"
       ? `Adaptive · ${styleText}`
-      : `Rated ${state.gameRating} · ${styleText}`;
+      : mode === "profile" ? `Mirror target ${state.gameRating} · ${styleText}` : `Rated ${state.gameRating} · ${styleText}`;
     status("Ready to play");
     renderAll();
     updateAdaptiveInsight();

@@ -163,6 +163,7 @@ function waitUntilReady() {
 
 async function configureSearch(request) {
   const rating = Math.max(400, Math.min(3600, Number(request.rating) || 400));
+  const mirror = request.mode === "profile";
   const strengthLimited = rating < 3600;
   const elo = rating < 2900
     ? 1320 + ((rating - 400) / 2500) * 1660
@@ -174,16 +175,11 @@ async function configureSearch(request) {
     : 20;
   const threads = Math.max(1, Math.min(2, Number(navigator.hardwareConcurrency) || 2));
   const ratingMultiPv = rating < 900 ? 4 : rating < 1500 ? 3 : 2;
-  const openingKey = String(request.fen || "").split(" ").slice(0, 4).join(" ");
-  const profileMoves = request.profile && (
-    request.profile.positionMoves && request.profile.positionMoves[openingKey] ||
-    request.profile.openingMoves && request.profile.openingMoves[openingKey]
-  );
   const maximumLines = Math.max(1, Math.min(8, (request.legalMoves || []).length || 1));
-  const profileMultiPv = request.mode === "profile" && rating < 3600
-    ? Math.min(maximumLines, profileMoves && profileMoves.length ? 8 : 4)
+  const profileMultiPv = mirror
+    ? Math.min(maximumLines, 4)
     : 1;
-  const multiPv = rating === 3600
+  const multiPv = rating === 3600 && !mirror
     ? 1
     : Math.min(
       maximumLines,
@@ -294,6 +290,20 @@ function humanPhaseBias(move, rating, phase, fen) {
   return bias * progress;
 }
 
+function styleMoveBias(move, style, rating) {
+  const scale = rating >= 3000 ? 0.15 : rating >= 2200 ? 0.75 : 1;
+  if (style === "tactical") {
+    return (/[+#]/.test(move.san || "") ? 24 : 0) * scale +
+      (move.flags && /[ce]/.test(move.flags) ? 12 : 0) * scale;
+  }
+  if (style === "defensive") {
+    return ((move.flags && /[kq]/.test(move.flags) ? 16 : 0) -
+      (move.piece === "k" ? 8 : 0)) * scale;
+  }
+  if (style === "positional" && ["d4", "e4", "d5", "e5"].includes(move.to)) return 10 * scale;
+  return 0;
+}
+
 function profileMoveBias(move, uci, search, phase) {
   const profile = search.mode === "adaptive" ? search.adaptiveProfile : search.profile;
   if (!profile) return 0;
@@ -367,10 +377,50 @@ function chooseMove(search, fallbackMove) {
   const candidates = Array.from(search.lines.values())
     .filter((line) => line.depth === deepest && legalByUci.has(line.move))
     .map((line) => ({ ...line, legalMove: legalByUci.get(line.move) }));
+  if (search.mode === "profile" && search.profile && search.profile.openingMoves) {
+    const key = String(search.fen || "").split(" ").slice(0, 4).join(" ");
+    const recorded = (search.profile.openingMoves[key] || [])
+      .filter((entry) => legalByUci.has(entry.move))
+      .map((entry) => ({
+        ...entry,
+        line: candidates.find((candidate) => candidate.move === entry.move)
+      }))
+      .sort((a, b) => (Number(b.count) || 0) - (Number(a.count) || 0) ||
+        (b.line ? b.line.score : -Infinity) - (a.line ? a.line.score : -Infinity));
+    if (recorded.length) {
+      return {
+        move: legalByUci.get(recorded[0].move),
+        evaluation: recorded[0].line ? recorded[0].line.score : null
+      };
+    }
+  }
   if (candidates.length === 0) {
     return { move: legalByUci.get(fallbackMove) || search.legalMoves[0], evaluation: null };
   }
   const rating = Math.max(400, Math.min(3600, Number(search.rating) || 400));
+  if (search.mode === "profile") {
+    const baseline = candidates.find(candidate => candidate.move === fallbackMove);
+    if (!baseline) {
+      return { move: legalByUci.get(fallbackMove) || candidates[0].legalMove, evaluation: null };
+    }
+    const best = candidates.reduce((a, b) => b.score > a.score ? b : a);
+    const tacticalRescue = best.score - baseline.score >= 100 ||
+      ((Math.abs(best.score) >= 90000 || Math.abs(baseline.score) >= 90000) && best.score > baseline.score);
+    const ceiling = tacticalRescue
+      ? best.score
+      : Math.min(best.score, baseline.score + Math.max(6, Math.min(18, Math.round(moveLossLimit(rating) * 0.35))));
+    const floor = tacticalRescue
+      ? best.score - (Math.abs(best.score) >= 90000 ? 0 : 10)
+      : baseline.score;
+    const phase = positionPhase(search.fen);
+    const choices = candidates.filter(candidate => candidate.score >= floor && candidate.score <= ceiling);
+    const preference = candidate => candidate.score +
+      profileMoveBias(candidate.legalMove, candidate.move, search, phase) +
+      styleMoveBias(candidate.legalMove, search.style, rating);
+    const choice = choices.reduce((selected, candidate) =>
+      preference(candidate) > preference(selected) ? candidate : selected);
+    return { move: choice.legalMove, evaluation: choice.score };
+  }
   if (rating === 3600) {
     const engineMove = legalByUci.get(fallbackMove);
     const engineLine = candidates.find((candidate) => candidate.move === fallbackMove) || candidates[0];
@@ -397,47 +447,14 @@ function chooseMove(search, fallbackMove) {
   const temperature = search.mode === "adaptive" || search.mode === "profile" || rating >= 3000
     ? 0
     : 28 * Math.pow(humanNoiseProgress, 1.5) * phaseVariance;
-  const styleBias = rating >= 3000 ? 0.15 : rating >= 2200 ? 0.75 : 1;
   let scoredCandidates = candidates.map((candidate) => {
-    let score = candidate.score;
-    const san = candidate.legalMove.san || "";
-    if (search.style === "tactical") {
-      if (/[+#]/.test(san)) score += 24 * styleBias;
-      if (candidate.legalMove.flags && /[ce]/.test(candidate.legalMove.flags)) score += 12 * styleBias;
-    } else if (search.style === "defensive") {
-      if (candidate.legalMove.flags && /[kq]/.test(candidate.legalMove.flags)) score += 16 * styleBias;
-      if (candidate.legalMove.piece === "k") score -= 8 * styleBias;
-    } else if (search.style === "positional") {
-      const central = new Set(["d4", "e4", "d5", "e5"]);
-      if (central.has(candidate.legalMove.to)) score += 10 * styleBias;
-    }
+    let score = candidate.score + styleMoveBias(candidate.legalMove, search.style, rating);
     if (search.mode !== "profile" && search.mode !== "adaptive") {
       score += humanPhaseBias(candidate.legalMove, rating, phase, search.fen);
     }
     score += profileMoveBias(candidate.legalMove, candidate.move, search, phase);
     return { ...candidate, adjustedScore: score };
   });
-
-  if (search.mode === "profile") {
-    const strengthBaseline = scoredCandidates.find((candidate) => candidate.move === fallbackMove);
-    if (!engineMove || !strengthBaseline) {
-      return {
-        move: engineMove || candidates[0].legalMove,
-        evaluation: strengthBaseline ? strengthBaseline.score : null
-      };
-    }
-    const improvementWindow = Math.max(6, Math.min(18, Math.round(moveLossLimit(rating) * 0.35)));
-    const levelMatchedCandidates = scoredCandidates.filter(
-      (candidate) =>
-        candidate.score >= strengthBaseline.score &&
-        candidate.score - strengthBaseline.score <= improvementWindow
-    );
-    const choices = levelMatchedCandidates.length ? levelMatchedCandidates : [strengthBaseline];
-    const choice = choices.reduce(
-      (best, candidate) => candidate.adjustedScore > best.adjustedScore ? candidate : best
-    );
-    return { move: choice.legalMove, evaluation: choice.score };
-  }
 
   const maximumLoss = moveLossLimit(rating);
   if (search.mode === "adaptive") {
